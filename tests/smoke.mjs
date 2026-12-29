@@ -46,13 +46,13 @@ class Browser {
     }
     return r;
   }
-  async login(username, password) {
+  async login(username, password, next = '') {
     const page = await (await this.go('/admin/login')).text();
     const csrf = page.match(/name="csrf" value="([^"]+)"/)?.[1];
     assert.ok(csrf, 'login form has a CSRF token');
     return this.go('/admin/login', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ csrf, username, password }),
+      body: new URLSearchParams({ csrf, username, password, next }),
     });
   }
 }
@@ -61,6 +61,78 @@ try {
   await cp(source, folder, { recursive: true });
   await rm(join(folder, 'App_Data'), { recursive: true, force: true });
   await start();
+
+  // Private by default: visitors are only ever sent to the sign-in page
+  const visitor = new Browser();
+  for (const [path, next] of [['/', ''], ['/cv', '/cv'], ['/profile', '/profile'], ['/cv?print=1', '/cv?print=1'], ['/assets/knot.webp', '/assets/knot.webp'],
+    ['/assets/og.jpg', '/assets/og.jpg'], ['/site.js', '/site.js'], ['/sitemap.xml', '/sitemap.xml'], ['/missing-page', '/missing-page']]) {
+    const r = await visitor.go(path);
+    assert.equal(r.status, 302, path);
+    assert.equal(r.headers.get('location'), next ? '/admin/login?next=' + encodeURIComponent(next) : '/admin/login', path);
+    assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow', path);
+  }
+  for (const path of ['/style.css', '/admin.css', '/login.js', '/favicon.ico', '/robots.txt', '/assets/bb.svg', '/assets/inter.woff2', '/admin/login']) {
+    assert.equal((await visitor.go(path)).status, 200, 'sign-in page needs ' + path);
+  }
+  assert.equal((await visitor.go('/profile', { method: 'PUT' })).status, 401);
+  // fetch() cannot set Host, so use node:http like IIS would receive it
+  const www = await new Promise((ok, fail) => request(base + '/cv', { headers: { Host: 'www.bilalbaddah.com' } }, r => { r.resume(); ok(r); }).on('error', fail).end());
+  assert.equal(www.statusCode, 301);
+  assert.equal(www.headers.location, 'http://bilalbaddah.com/cv');
+  const css = await fetch(base + '/style.css', { headers: { 'Accept-Encoding': 'br' } });
+  assert.equal(css.headers.get('content-encoding'), 'br');
+  assert.equal(css.headers.get('cache-control'), 'no-cache');
+
+  // Dashboard before an account exists: no form, no way in
+  const guest = new Browser();
+  const setupPage = await (await guest.go('/admin/login')).text();
+  assert.match(setupPage, /set up yet/);
+  assert.match(setupPage, /This website is private/);
+  assert.doesNotMatch(setupPage, /type="password"/);
+
+  // Create the account the same way the server install does
+  const setup = run(['--set-admin', 'bilaladmin'], 'Smoke-Test-Pass-1');
+  const [code] = await once(setup, 'close');
+  assert.equal(code, 0);
+
+  assert.equal((await guest.go('/admin')).headers.get('location'), '/admin/login');
+  assert.equal((await guest.go('/admin/api/profile')).status, 401);
+  assert.equal((await guest.go('/admin/api/profile', { method: 'PUT' })).status, 401);
+  const noToken = await guest.go('/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'username=bilaladmin&password=Smoke-Test-Pass-1' });
+  assert.equal(noToken.status, 400, 'login without CSRF token is refused');
+
+  // Wrong password, then the right one, returning to the page that was asked for
+  const bad = await guest.login('bilaladmin', 'wrong-password');
+  assert.equal(bad.status, 401);
+  assert.match(await bad.text(), /Incorrect username or password/);
+  const admin = new Browser();
+  const ok = await admin.login('BilalAdmin', 'Smoke-Test-Pass-1', '/cv');
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers.get('location'), '/cv');
+  const cookie = ok.headers.getSetCookie().find(c => c.startsWith('bb_admin='));
+  assert.match(cookie, /httponly/i);
+  assert.match(cookie, /path=\/(;|$)/i);
+  assert.match(cookie, /samesite=lax/i);
+  for (const path of ['/', '/cv', '/assets/knot.webp']) assert.equal((await admin.go(path)).status, 200, 'owner sees ' + path);
+  assert.equal((await admin.go('/admin/login?next=//evil.example')).headers.get('location'), '/admin', 'no open redirect');
+  assert.equal((await admin.go('/admin/login?next=/cv')).headers.get('location'), '/cv');
+  const dash = await admin.go('/admin');
+  assert.equal(dash.status, 200);
+  assert.equal(dash.headers.get('cache-control'), 'no-store');
+  const session = await (await admin.go('/admin/api/session')).json();
+  assert.equal(session.user, 'bilaladmin');
+  assert.equal(session.source, 'default');
+  assert.equal(session.private, true);
+
+  // Make the site public
+  const visibility = (priv, token = session.csrf) => admin.go('/admin/api/visibility', {
+    method: 'POST', body: JSON.stringify({ private: priv }), headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+  });
+  assert.equal((await visibility(false, 'forged')).status, 400);
+  const madePublic = await visibility(false);
+  assert.equal(madePublic.status, 200);
+  assert.equal((await madePublic.json()).private, false);
+  assert.match(await (await fetch(base + '/admin/login')).text(), /Back to the portfolio/);
 
   // Public site
   for (const path of ['/', '/cv', '/profile', '/robots.txt', '/sitemap.xml', '/favicon.ico', '/assets/knot.webp', '/assets/knot-700.webp',
@@ -77,49 +149,6 @@ try {
   for (const path of ['/Content/profile.json', '/App_Data/admin.json', '/web.config', '/Portfolio.dll', '/appsettings.json']) {
     assert.equal((await fetch(base + path)).status, 404, path);
   }
-  // fetch() cannot set Host, so use node:http like IIS would receive it
-  const www = await new Promise((ok, fail) => request(base + '/cv', { headers: { Host: 'www.bilalbaddah.com' } }, r => { r.resume(); ok(r); }).on('error', fail).end());
-  assert.equal(www.statusCode, 301);
-  assert.equal(www.headers.location, 'http://bilalbaddah.com/cv');
-  const css = await fetch(base + '/style.css', { headers: { 'Accept-Encoding': 'br' } });
-  assert.equal(css.headers.get('content-encoding'), 'br');
-  assert.equal(css.headers.get('cache-control'), 'no-cache');
-
-  // Dashboard before an account exists: no form, no way in
-  const guest = new Browser();
-  const setupPage = await (await guest.go('/admin/login')).text();
-  assert.match(setupPage, /set up yet/);
-  assert.doesNotMatch(setupPage, /type="password"/);
-
-  // Create the account the same way the server install does
-  const setup = run(['--set-admin', 'bilaladmin'], 'Smoke-Test-Pass-1');
-  const [code] = await once(setup, 'close');
-  assert.equal(code, 0);
-
-  assert.equal((await guest.go('/admin')).headers.get('location'), '/admin/login');
-  assert.equal((await guest.go('/admin/api/profile')).status, 401);
-  assert.equal((await guest.go('/admin/api/profile', { method: 'PUT' })).status, 401);
-  const noToken = await guest.go('/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'username=bilaladmin&password=Smoke-Test-Pass-1' });
-  assert.equal(noToken.status, 400, 'login without CSRF token is refused');
-
-  // Wrong password, then the right one
-  const bad = await guest.login('bilaladmin', 'wrong-password');
-  assert.equal(bad.status, 401);
-  assert.match(await bad.text(), /Incorrect username or password/);
-  const admin = new Browser();
-  const ok = await admin.login('BilalAdmin', 'Smoke-Test-Pass-1');
-  assert.equal(ok.status, 303);
-  assert.equal(ok.headers.get('location'), '/admin');
-  const cookie = ok.headers.getSetCookie().find(c => c.startsWith('bb_admin='));
-  assert.match(cookie, /httponly/i);
-  assert.match(cookie, /path=\/admin/i);
-  assert.match(cookie, /samesite=lax/i);
-  const dash = await admin.go('/admin');
-  assert.equal(dash.status, 200);
-  assert.equal(dash.headers.get('cache-control'), 'no-store');
-  const session = await (await admin.go('/admin/api/session')).json();
-  assert.equal(session.user, 'bilaladmin');
-  assert.equal(session.source, 'default');
 
   // Save a change
   const response = await admin.go('/admin/api/profile');
@@ -156,8 +185,13 @@ try {
   assert.equal((await admin.go('/admin/api/session')).status, 200, 'the changing session stays signed in');
   assert.equal((await other.go('/admin/api/session')).status, 401, 'other sessions are signed out');
 
-  // Logout
+  // Back to private
   const fresh = await (await admin.go('/admin/api/session')).json();
+  assert.equal((await visibility(true, fresh.csrf)).status, 200);
+  assert.equal((await fetch(base + '/', { redirect: 'manual' })).status, 302);
+  assert.equal(JSON.parse(await readFile(join(folder, 'App_Data/settings.json'), 'utf8')).privateSite, true);
+
+  // Logout
   assert.equal((await admin.go('/admin/logout', { method: 'POST', headers: { 'X-CSRF-TOKEN': fresh.csrf } })).status, 302);
   assert.equal((await admin.go('/admin/api/session')).status, 401);
 
@@ -171,7 +205,7 @@ try {
   assert.match(await blocked.text(), /Too many sign-in attempts/);
 
   assert.ok((await readdir(join(folder, 'App_Data', 'keys'))).length > 0, 'data protection keys are stored');
-  console.log('OK: public pages, 404, redirects, compression, account setup, sign-in, CSRF, origin check, validation, escaping, saving, conflicts, backups, password change, logout and rate limiting.');
+  console.log('OK: private mode, visibility switch, public pages, 404, redirects, compression, account setup, sign-in, CSRF, origin check, validation, escaping, saving, conflicts, backups, password change, logout and rate limiting.');
 } finally {
   for (const child of children) {
     if (child.exitCode === null && child.signalCode === null) { const closed = once(child, 'close'); child.kill(); await closed; }

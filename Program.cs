@@ -18,6 +18,7 @@ var builder = WebApplication.CreateBuilder(setup ? [] : args);
 var root = builder.Environment.ContentRootPath;
 var dataDir = Path.GetFullPath(builder.Configuration["Portfolio:DataPath"] ?? Path.Combine(root, "App_Data"));
 var admins = new AdminStore(Path.Combine(dataDir, "admin.json"));
+var site = new SiteSettings(Path.Combine(dataDir, "settings.json"));
 if (setup) return AdminSetup.Run(admins, args.Length > 1 ? args[1] : null);
 
 var keys = builder.Services.AddDataProtection()
@@ -28,7 +29,7 @@ if (OperatingSystem.IsWindows()) keys.ProtectKeysWithDpapi(protectToLocalMachine
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
 {
     o.Cookie.Name = "bb_admin";
-    o.Cookie.Path = "/admin";
+    o.Cookie.Path = "/";
     o.Cookie.HttpOnly = true;
     o.Cookie.SameSite = SameSiteMode.Lax;
     o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
@@ -83,7 +84,7 @@ builder.Services.AddRateLimiter(o =>
 });
 builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(180));
 builder.Services.AddHttpsRedirection(o => o.RedirectStatusCode = StatusCodes.Status301MovedPermanently);
-builder.Services.AddSingleton(sp => new Pages(root, admins, sp.GetRequiredService<IAntiforgery>()));
+builder.Services.AddSingleton(sp => new Pages(root, admins, site, sp.GetRequiredService<IAntiforgery>()));
 
 var app = builder.Build();
 var log = app.Logger;
@@ -96,7 +97,8 @@ var templates = new[] { "home", "cv", "admin", "404" }.ToDictionary(n => n, n =>
 var writeLock = new object();
 var backupName = new Regex(@"^profile-\d{8}-\d{6}-\d{3}$");
 ReadProfile();
-if (admins.Load() is null) log.LogWarning("No dashboard account in {Path}. Run: dotnet Portfolio.dll --set-admin", admins.FilePath);
+admins.OnError = e => log.LogError(e, "Cannot read the dashboard account {Path}", admins.FilePath);
+if (admins.Load() is null) log.LogWarning("No usable dashboard account in {Path} ({Problem})", admins.FilePath, admins.Problem);
 
 // Dashboard edits live in App_Data. Until the first save the site shows the profile shipped in Content.
 ProfileEntry ReadProfile()
@@ -210,6 +212,27 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
+// Private mode (the default): visitors only ever see the sign-in page. Only what that page needs is served to them.
+string[] signInFiles = ["/style.css", "/admin.css", "/login.js", "/favicon.ico", "/robots.txt",
+    "/assets/bb.svg", "/assets/inter.woff2", "/assets/plex.woff2", "/assets/apple-touch-icon.png"];
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path;
+    if (site.Private && ctx.User.Identity?.IsAuthenticated != true && !path.StartsWithSegments("/admin") &&
+        !signInFiles.Contains(path.Value, StringComparer.OrdinalIgnoreCase))
+    {
+        ctx.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+        if (HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method))
+        {
+            var target = path.Value + ctx.Request.QueryString.Value;
+            ctx.Response.Redirect(target == "/" ? "/admin/login" : "/admin/login?next=" + Uri.EscapeDataString(target));
+        }
+        else ctx.Response.StatusCode = 401;
+        return;
+    }
+    await next();
+});
+
 string[] read = ["GET", "HEAD"];
 app.MapMethods("/", read, () => Page("home"));
 app.MapMethods("/cv", read, () => Page("cv"));
@@ -223,7 +246,7 @@ app.MapMethods("/profile", read, (HttpResponse res) =>
 // ---- Dashboard ----
 app.MapGet("/admin/login", async (HttpContext ctx, Pages pages) =>
 {
-    if (ctx.User.Identity?.IsAuthenticated == true) { ctx.Response.Redirect("/admin"); return; }
+    if (ctx.User.Identity?.IsAuthenticated == true) { ctx.Response.Redirect(Pages.SafeNext(ctx.Request.Query["next"]) ?? "/admin"); return; }
     await pages.Login(ctx);
 });
 app.MapPost("/admin/login", async (HttpContext ctx, IAntiforgery antiforgery, Pages pages) =>
@@ -252,7 +275,7 @@ app.MapPost("/admin/login", async (HttpContext ctx, IAntiforgery antiforgery, Pa
     await SignIn(ctx, account);
     log.LogInformation("Dashboard sign-in from {Address}", ctx.Connection.RemoteIpAddress);
     ctx.Response.StatusCode = StatusCodes.Status303SeeOther;
-    ctx.Response.Headers.Location = "/admin";
+    ctx.Response.Headers.Location = Pages.SafeNext(form["next"]) ?? "/admin";
 }).RequireRateLimiting("login");
 
 app.MapPost("/admin/logout", async (HttpContext ctx, IAntiforgery antiforgery) =>
@@ -286,7 +309,20 @@ api.MapGet("/session", (HttpContext ctx, IAntiforgery antiforgery) => Results.Js
     user = ctx.User.Identity?.Name,
     csrf = antiforgery.GetAndStoreTokens(ctx).RequestToken,
     source = ReadProfile().Live ? "dashboard" : "default",
+    @private = site.Private,
 }));
+
+api.MapPost("/visibility", (HttpContext ctx, Visibility body) =>
+{
+    try { site.SetPrivate(body.Private); }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
+        log.LogError(e, "Cannot save {Path}", site.FilePath);
+        return Results.Json(new { error = "The site can't write to its App_Data folder. Run the install script again to fix the permissions." }, statusCode: 500);
+    }
+    log.LogInformation("Site made {Mode} by {User}", body.Private ? "private" : "public", ctx.User.Identity?.Name);
+    return Results.Json(new { @private = site.Private });
+});
 
 api.MapGet("/profile", (HttpResponse res) =>
 {
@@ -366,6 +402,7 @@ static Task SignIn(HttpContext ctx, AdminAccount account) => ctx.SignInAsync(
 
 record ProfileEntry(string Raw, Profile Profile, string Version, bool Live);
 record PasswordChange(string? Current, string? Next);
+record Visibility(bool Private);
 record Project(string Title, string Company, string Summary, string Details, string Stack, string Link, string Art);
 record Role(string Title, string Company, string Period, string Description);
 record Skill(string Category, string Items);
@@ -417,16 +454,24 @@ sealed class AdminStore(string path)
 {
     static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     public string FilePath => path;
+    public Action<Exception>? OnError { get; set; }
+    // Why the last Load() returned null: "missing", "unreadable" or "invalid".
+    public string? Problem { get; private set; }
 
     public AdminAccount? Load()
     {
         try
         {
-            if (!File.Exists(path)) return null;
+            // ReadAllText (not File.Exists) so that a permissions problem isn't mistaken for a missing file.
             var a = JsonSerializer.Deserialize<AdminAccount>(File.ReadAllText(path), json);
-            return a is { Username.Length: > 0, Salt.Length: > 0, Hash.Length: > 0, Iterations: >= 100_000, Stamp.Length: > 0 } ? a : null;
+            var ok = a is { Username.Length: > 0, Salt.Length: > 0, Hash.Length: > 0, Iterations: >= 100_000, Stamp.Length: > 0 };
+            Problem = ok ? null : "invalid";
+            return ok ? a : null;
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { Problem = "missing"; }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException) { Problem = "unreadable"; OnError?.Invoke(e); }
+        catch (JsonException e) { Problem = "invalid"; OnError?.Invoke(e); }
+        return null;
     }
 
     public void Save(AdminAccount account)
@@ -477,23 +522,75 @@ static class AdminSetup
     }
 }
 
-sealed class Pages(string root, AdminStore admins, IAntiforgery antiforgery)
+sealed class SiteSettings(string path)
+{
+    static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    readonly Lock gate = new();
+    bool? cached;
+    public string FilePath => path;
+
+    // Private unless the owner made the site public. An unreadable settings file also counts as private.
+    public bool Private
+    {
+        get
+        {
+            lock (gate)
+            {
+                if (cached is { } value) return value;
+                try { cached = JsonSerializer.Deserialize<Stored>(File.ReadAllText(path), json)?.PrivateSite ?? true; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return true; }
+                return cached.Value;
+            }
+        }
+    }
+
+    public void SetPrivate(bool value)
+    {
+        lock (gate)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(new Stored(value), json));
+            File.Move(temp, path, true);
+            cached = value;
+        }
+    }
+
+    record Stored(bool PrivateSite);
+}
+
+sealed class Pages(string root, AdminStore admins, SiteSettings site, IAntiforgery antiforgery)
 {
     readonly string template = File.ReadAllText(Path.Combine(root, "Content", "login.html"));
 
     public static bool Secure(HttpContext c) =>
         c.Request.IsHttps || c.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip);
 
+    // Only same-site paths, so the sign-in page can't be used to send people to another website.
+    public static string? SafeNext(string? next) =>
+        next is { Length: > 0 and < 2000 } && next[0] == '/' && !next.StartsWith("//") && !next.StartsWith("/\\") && !next.Any(char.IsControl)
+            ? next : null;
+
     public async Task Login(HttpContext ctx, string? message = null, string username = "")
     {
         string E(string s) => HtmlEncoder.Default.Encode(s);
         var html = template;
+        var account = admins.Load();
         if (!Secure(ctx)) message = "For your security, sign-in only works over HTTPS. Open the https:// address of this site.";
-        else if (admins.Load() is null) message = "The dashboard account isn't set up yet. On the server, open the site folder and run: dotnet Portfolio.dll --set-admin";
-        if (!Secure(ctx) || admins.Load() is null)
+        else if (account is null) message = admins.Problem switch
+        {
+            "unreadable" => "The site can't open its account file (App_Data\\admin.json). Run the install script again to fix the folder permissions.",
+            "invalid" => "The account file is damaged. On the server, open the site folder and run: dotnet Portfolio.dll --set-admin bilaladmin",
+            _ => "The dashboard account isn't set up yet. On the server, open the site folder and run: dotnet Portfolio.dll --set-admin bilaladmin",
+        };
+        if (!Secure(ctx) || account is null)
             html = Regex.Replace(html, "<!--form-->.*?<!--/form-->", "", RegexOptions.Singleline);
         else
-            html = html.Replace("{{csrf}}", E(antiforgery.GetAndStoreTokens(ctx).RequestToken ?? "")).Replace("{{username}}", E(username));
+            html = html.Replace("{{csrf}}", E(antiforgery.GetAndStoreTokens(ctx).RequestToken ?? "")).Replace("{{username}}", E(username))
+                .Replace("{{next}}", E(SafeNext(ctx.Request.HasFormContentType ? (await ctx.Request.ReadFormAsync())["next"] : ctx.Request.Query["next"]) ?? ""));
+        var priv = site.Private;
+        html = html.Replace("{{sub}}", priv ? "This website is private. Sign in to continue." : "Only the site owner can sign in here.")
+            .Replace("{{back}}", priv ? "" : "<a class=\"home\" href=\"/\">← Back to the portfolio</a>");
         html = html.Replace("{{notice}}", message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>");
         ctx.Response.ContentType = "text/html; charset=utf-8";
         await ctx.Response.WriteAsync(html);

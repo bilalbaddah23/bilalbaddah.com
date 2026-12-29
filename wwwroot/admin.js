@@ -5,7 +5,7 @@ const groups={
   Education:['education','school','years','coursework','languages'],
   Contact:['email','github','linkedin']
 };
-const tools={Backups:showBackups,Security:showSecurity};
+const tools={Visibility:showVisibility,Backups:showBackups,Security:showSecurity};
 const labels={
   intro:'Homepage introduction',about:'About me',name:'Display name',role:'Professional title',
   education:'Degree',school:'Institution',years:'Dates',coursework:'Relevant coursework',
@@ -20,7 +20,7 @@ const hints={
 const long=['intro','about','description','details','summary','coursework','items','languages'];
 const limits={name:70,role:100,intro:350,email:200,github:500,linkedin:500,link:500};
 const form=$('#editor'),save=$('#save'),discard=$('#discard');
-let data,original,version,csrf,active='Profile',dirty=false;
+let data,original,version,csrf,priv=true,active='Profile',dirty=false;
 
 function status(text,cls=''){
   $('.status').textContent=text;$('.status').className='status '+cls;
@@ -140,6 +140,40 @@ async function showBackups(){
   }catch(e){if(!e.quiet)status('Could not load backups.','error')}
 }
 
+function mode(){
+  const pill=$('#mode');
+  pill.textContent=priv?'Private site':'Public site';
+  pill.className='mode '+(priv?'private':'public');
+  pill.title=priv?'Visitors only see the sign-in page':'Everyone can see the portfolio';
+}
+function showVisibility(){
+  const box=el('fieldset'),choices=el('div','','choices');
+  box.append(el('p','Choose who can see bilalbaddah.com. The dashboard always needs your password.','note'));
+  const option=(value,title,text)=>{
+    const label=el('label','','choice'),input=el('input'),body=el('span');
+    input.type='radio';input.name='visibility';input.value=value;input.checked=(value==='private')===priv;
+    body.append(el('strong',title),el('span',text));
+    label.append(input,body);choices.append(label);return input;
+  };
+  option('private','Private','Only you. Visitors and search engines only see the sign-in page.');
+  option('public','Public','Everyone can see the portfolio and CV.');
+  const apply=el('button','Save visibility','btn primary');apply.type='button';
+  apply.onclick=async()=>{
+    const wanted=box.querySelector('input:checked').value==='private';
+    if(!wanted&&!confirm('Make the portfolio visible to everyone?'))return;
+    apply.disabled=true;
+    try{
+      const r=await call('/admin/api/visibility',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({private:wanted})});
+      if(!r.ok)throw Error(await message(r,'Could not change the visibility.'));
+      priv=(await r.json()).private;mode();
+      status(priv?'The site is now private.':'The site is now public.','saved');
+    }catch(err){if(!err.quiet)status(err.message,'error')}
+    apply.disabled=false;
+  };
+  box.append(choices,apply);
+  $('#tool').append(box);
+}
+
 function showSecurity(){
   const box=el('fieldset'),pw=el('form','','password');
   box.append(el('p','Change the dashboard password. Other signed-in browsers are signed out.','note'));
@@ -206,6 +240,7 @@ async function session(){
   if(!r.ok)throw Error('session');
   const s=await r.json();csrf=s.csrf;
   $('#who').textContent='Signed in as '+s.user;
+  priv=s.private;mode();
   return s;
 }
 try{

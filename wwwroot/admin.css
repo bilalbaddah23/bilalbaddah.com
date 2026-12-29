@@ -67,3 +67,13 @@ aside button.tool.active{color:#1c42da}
 .reveal-pass{position:absolute;right:6px;top:50%;transform:translateY(-50%);margin-top:3px;font-size:.82rem;font-weight:600;color:var(--blue);padding:8px 10px;border-radius:8px}
 .reveal-pass:hover{background:#eef2ff}
 @media(max-width:800px){.who{display:none}.right{gap:6px}}
+.mode{font-size:.8rem;font-weight:600;border-radius:20px;padding:6px 11px;white-space:nowrap}
+.mode:empty{display:none}
+.mode.private{background:#fff4e0;color:#8a5a00}
+.mode.public{background:#e3f6ec;color:#126b44}
+.choices{display:grid;gap:10px;margin-bottom:20px;max-width:560px}
+.choice{display:flex;gap:14px;align-items:flex-start;border:1px solid var(--border);border-radius:14px;padding:16px;margin:0;cursor:pointer}
+.choice:has(input:checked){border-color:#4565ff;background:#f5f7ff}
+.choice input{width:auto;margin:3px 0 0;accent-color:#2454ff}
+.choice strong{display:block;margin-bottom:2px}
+.choice span span{color:var(--sub);font-weight:450}
