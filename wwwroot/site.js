@@ -77,12 +77,15 @@ function illustration(kind){
 function render(d){
   d.projects.forEach(p=>{
     const item=el('button','','project');
-    item.append(illustration(p.art),el('small',p.company),el('h3',p.title),el('p',p.summary),el('span','View details','read'));
+    const chips=el('div','','chips');
+    p.stack.split(',').slice(0,3).forEach(t=>chips.append(el('span',t.trim())));
+    item.setAttribute('aria-haspopup','dialog');
+    item.append(illustration(p.art),el('small',p.company),el('h3',p.title),el('p',p.summary),chips,el('span','View details','read'));
     item.onclick=()=>show(p);$('.projects').append(item);
   });
   d.experience.forEach((job,i)=>{
     const details=el('details'),summary=el('summary'),title=el('strong',job.company);
-    details.open=!i;
+    details.open=true;
     title.append(el('small',job.title));
     summary.append(el('time',job.period),title);
     details.append(summary,el('p',job.description));$('.timeline').append(details);
@@ -90,6 +93,7 @@ function render(d){
   $('#story').textContent=d.about;
   $('#degree').textContent=d.education;
   $('#school').textContent=d.school+' · '+d.years;
+  $('#coursework').textContent='Coursework: '+d.coursework;
   $('#languages').textContent=d.languages;
   d.skills.forEach(s=>{
     const list=el('dl'),values=el('dd');values.append(tags(s.items));
@@ -106,4 +110,16 @@ function render(d){
   syncNav();
   if(location.hash && sections.some(s=>s.id===location.hash.slice(1)))$(location.hash).scrollIntoView({behavior:'instant'});
 }
+// The 3D knot needs a second of CPU time to build, so only desktops with a mouse load it, after the page is ready.
+// Phones and tablets keep the matching still image.
+const desktop=matchMedia('(min-width: 821px) and (pointer: fine)');
+let sculpture=false;
+function loadSculpture(){
+  if(sculpture||!desktop.matches||navigator.connection?.saveData)return;
+  sculpture=true;
+  const go=()=>import('/sculpture.js').catch(()=>{});
+  'requestIdleCallback' in window?requestIdleCallback(go,{timeout:2500}):setTimeout(go,500);
+}
+if(document.readyState==='complete')loadSculpture();else addEventListener('load',loadSculpture,{once:true});
+desktop.addEventListener?.('change',loadSculpture);
 profile().then(({data})=>render(data)).catch(()=>{$('.projects').append(el('p','Could not load work. Please refresh the page.'))});

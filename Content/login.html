@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>Sign in · Portfolio dashboard</title>
+<link rel="icon" href="/assets/bb.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/admin.css"></head>
+<body class="signin"><main>
+<a href="/" class="mark" aria-label="Back to the portfolio"><img src="/assets/bb.svg" alt="" width="74" height="40"></a>
+<h1>Dashboard sign-in</h1>
+<p class="sub">Only the site owner can sign in here.</p>
+{{notice}}
+<!--form--><form method="post" action="/admin/login" autocomplete="on">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<label>Username<input name="username" value="{{username}}" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="40" autofocus></label>
+<label>Password<span class="secret"><input name="password" type="password" autocomplete="current-password" required maxlength="256"><button type="button" class="reveal-pass" aria-label="Show password" aria-pressed="false">Show</button></span></label>
+<button class="btn primary" type="submit">Sign in</button>
+</form><script src="/login.js"></script><!--/form-->
+<a class="home" href="/">← Back to the portfolio</a>
+</main></body></html>

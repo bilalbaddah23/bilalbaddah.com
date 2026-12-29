@@ -33,3 +33,37 @@ h1{font-size:2rem;margin-bottom:10px}
 aside button,aside a{display:inline-block;width:auto;font-size:.9rem;padding:7px 10px}
 .btn{padding:0 13px;font-size:.86rem}.wrap{width:92%}.navrow img{width:42px}
 .head h2{font-size:1.65rem} .tools strong{width:100%}}
+.mark img{display:block}
+.who{font-size:.88rem;color:var(--sub);font-weight:500}
+.links{display:grid;gap:2px;margin-top:6px}
+aside .links a,aside .links button{font-size:.92rem;color:var(--sub)}
+aside button.tool{color:var(--sub)}
+aside button.tool.active{color:#1c42da}
+#sections button.tool:first-of-type{margin-top:10px;border-top:1px solid var(--border);border-radius:0 0 11px 11px}
+.status.pending{color:#8a5a00}
+.status .inline{color:var(--blue);text-decoration:underline}
+.meta{display:flex;justify-content:space-between;gap:12px;font-size:.8rem;font-weight:450;color:var(--sub);margin-top:5px}
+.meta .count{margin-left:auto;font-variant-numeric:tabular-nums}
+.note{color:var(--sub);margin-bottom:18px;max-width:60ch}
+.empty{color:var(--sub);font-style:italic}
+.backups{list-style:none;margin:0;padding:0}
+.backups li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--border)}
+.backups button{color:var(--blue);font-weight:550;font-size:.92rem}
+.password{max-width:420px}
+.password .btn{margin-top:6px}
+#tool fieldset{margin-top:22px}
+/* Sign-in page */
+.signin{min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 20% 0%,#e3e9ff 0,transparent 45%),#f5f7fb}
+.signin main{display:block;width:min(100%,410px);background:white;border:1px solid var(--border);border-radius:22px;padding:clamp(26px,6vw,42px);margin:0;box-shadow:0 20px 60px #1d2a6612}
+.signin .mark{display:inline-block;margin-bottom:22px}
+.signin h1{font-size:1.9rem;margin:0 0 6px}
+.signin .sub{color:var(--sub);margin-bottom:22px}
+.signin .btn{width:100%;margin-top:6px;min-height:48px}
+.signin .home{display:block;margin-top:22px;font-size:.9rem;color:var(--sub);text-align:center}
+.signin .home:hover{color:var(--blue)}
+.notice{background:#fff1f2;color:#9f1c30;border:1px solid #f6c9d0;border-radius:11px;padding:12px 14px;font-size:.92rem;margin-bottom:18px}
+.secret{position:relative;display:block}
+.secret input{padding-right:70px}
+.reveal-pass{position:absolute;right:6px;top:50%;transform:translateY(-50%);margin-top:3px;font-size:.82rem;font-weight:600;color:var(--blue);padding:8px 10px;border-radius:8px}
+.reveal-pass:hover{background:#eef2ff}
+@media(max-width:800px){.who{display:none}.right{gap:6px}}

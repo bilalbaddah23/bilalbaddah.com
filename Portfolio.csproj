@@ -3,6 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UseAppHost>false</UseAppHost>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DefaultItemExcludes>$(DefaultItemExcludes);App_Data/**;node_modules/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

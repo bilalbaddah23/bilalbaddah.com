@@ -11,3 +11,4 @@ App_Data/
 publish/
 *.pubxml*
 *.log
+out/
