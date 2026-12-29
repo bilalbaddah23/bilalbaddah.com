@@ -1,0 +1,35 @@
+body{background:#f5f7fb}
+header{background:white;border-bottom:1px solid var(--border)}
+.navrow{height:76px}
+.wrap{max-width:1160px}
+main{display:grid;grid-template-columns:240px 1fr;gap:6vw;margin-bottom:80px}
+aside{position:sticky;top:113px;align-self:start}
+small{font:500 .875rem Plex,monospace;color:var(--blue)}
+h1{font-size:2.5rem;letter-spacing:-.06em;margin:10px 0 32px}
+h2{font-size:2.1rem;letter-spacing:-.05em;margin:0}
+#sections{margin:14px 0;padding-bottom:16px;border-bottom:1px solid var(--border)}
+aside button,aside a{display:block;width:100%;text-align:left;padding:11px 15px;font-weight:530;border-radius:11px}
+aside button:hover,aside a:hover{background:#eceff6}
+aside button.active{background:#dce5ff;color:#1c42da}
+.status{position:sticky;top:77px;background:#f5f7fb;padding:18px 0;font-size:.92rem;font-weight:500;color:var(--sub);z-index:2}
+.status.error{color:#b02136}
+.status.saved{color:#126b44}
+.btn{min-height:42px;padding:0 21px;font-size:.95rem}
+button:disabled{opacity:.5;cursor:default;transform:none!important;box-shadow:none}
+fieldset{background:white;border:1px solid var(--border);border-radius:18px;padding:clamp(18px,3vw,35px);margin:22px 0 0;min-width:0}
+label{display:block;font-size:.92rem;font-weight:550;margin-bottom:18px}
+label:last-child{margin-bottom:0}
+input,textarea,select{display:block;box-sizing:border-box;width:100%;background:#fafbfc;border:1px solid #d7dae3;padding:11px 13px;margin-top:6px;border-radius:9px;font-weight:430;font-size:1rem;letter-spacing:-.015em}
+textarea{resize:vertical;min-height:92px}
+input:focus,textarea:focus,select:focus{outline-offset:0;outline:2px solid #4565ff}
+.tools,.head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.tools{margin-bottom:18px;justify-content:flex-start}
+.tools button{font-size:.88rem;color:var(--blue);font-weight:530}
+.tools .remove{color:#b02136;margin-left:auto}
+.tools strong{margin-right:auto}
+@media(max-width:800px){main{display:block}aside{position:static;margin-top:25px}
+h1{font-size:2rem;margin-bottom:10px}
+#sections{display:flex;flex-wrap:wrap;gap:5px}
+aside button,aside a{display:inline-block;width:auto;font-size:.9rem;padding:7px 10px}
+.btn{padding:0 13px;font-size:.86rem}.wrap{width:92%}.navrow img{width:42px}
+.head h2{font-size:1.65rem} .tools strong{width:100%}}

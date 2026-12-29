@@ -1,0 +1,13 @@
+bin/
+obj/
+node_modules/
+App_Data/
+*.user
+*.suo
+.vs/
+.env*
+*.pfx
+*.key
+publish/
+*.pubxml*
+*.log

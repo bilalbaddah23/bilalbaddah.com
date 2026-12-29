@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{name}} — {{role}}</title>
+<meta name="description" content="{{intro}}">
+<meta property="og:title" content="{{name}} — {{role}}"><meta property="og:description" content="{{intro}}">
+<meta property="og:image" content="https://bilalbaddah.com/assets/knot.webp"><link rel="canonical" href="https://bilalbaddah.com/">
+<link rel="icon" href="/assets/bb.svg">
+<link rel="preload" href="/assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script src="/preferences.js"></script><script type="module" src="/site.js"></script><script type="module" src="/sculpture.js"></script>
+</head><body>
+<a class="skip" href="#work">Skip to work</a>
+<header><div class="wrap navrow">
+<a class="brand" href="#home" aria-label="{{name}} home"><svg viewBox="0 0 74 40" xmlns="http://www.w3.org/2000/svg"><g transform="translate(8 2) skewX(-12)" fill="currentColor" fill-rule="evenodd"><path id="b" d="M0 0H17Q30 0 30 9.5Q30 15 25 17Q31 19 31 26Q31 36 18 36H0ZM10 8V14H16Q20 14 20 11Q20 8 16 8ZM10 21V28H17Q21 28 21 24.5Q21 21 17 21Z"/><use href="#b" x="31"/></g><circle cx="69" cy="33.5" r="4.5" fill="#2454ff"/></svg></a>
+<nav id="nav" aria-label="Main"><a href="#home" aria-current="location">Home</a><a href="#work">Work</a><a href="#experience">Experience</a><a href="#about">About</a></nav>
+<div class="right"><button id="theme" aria-label="Toggle dark mode"><svg aria-hidden="true" class="icon moon" viewBox="0 0 24 24"><path d="M20.6 14A9 9 0 0 1 10 3.4 9 9 0 1 0 20.6 14Z"/></svg><svg aria-hidden="true" class="icon sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+<a class="btn ink" href="#contact">Get in touch <svg aria-hidden="true" class="icon mail" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg></a>
+<button id="menu" aria-label="Toggle navigation" aria-expanded="false" aria-controls="nav"><svg aria-hidden="true" class="icon menu" viewBox="0 0 24 24"><path d="M2 8h20M2 16h20"/></svg><svg aria-hidden="true" class="icon close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button></div>
+</div></header>
+<main>
+<section id="home">
+<div class="wrap hero">
+<div class="bio">
+<div class="eyebrow"><svg aria-hidden="true" class="icon code" viewBox="0 0 24 24"><path d="m6.5 6-5 6 5 6m11-12 5 6-5 6M14 3l-4 18"/></svg>{{role}}</div>
+<h1><span>{{first}}</span> <span>{{last}}<b>.</b></span></h1>
+<p>{{intro}}</p>
+<div class="actions"><a class="btn primary" href="#work"><svg aria-hidden="true" class="icon grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>View work</a><a class="btn line" href="/cv" target="_blank" rel="noopener"><svg aria-hidden="true" class="icon file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm0 0v6h6M8 12h8m-8 4h6"/></svg>View CV</a></div>
+</div>
+<div class="stage">
+<div class="dots"></div>
+<i class="cross"></i><i class="cross"></i><i class="cross"></i><i class="cross"></i>
+<div class="shadow"></div>
+<div id="sculpture">
+<img src="/assets/knot.webp" fetchpriority="high" width="1350" height="1350" alt="A cobalt blue knot sculpted from fine metal ridges">
+<canvas tabindex="-1" role="img" aria-label="Interactive cobalt knot. Drag or use arrow keys to rotate, Home to reset."></canvas>
+</div></div>
+</div>
+<div class="wrap baseline">
+<div class="social"><a href="{{github}}" aria-label="GitHub" target="_blank" rel="noopener"><svg aria-hidden="true" class="icon github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .65A11.65 11.65 0 0 0 8.31 23.36c.58.11.8-.25.8-.56v-2.18c-3.25.7-3.94-1.38-3.94-1.38-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.78 2.72 1.27 3.39.97.11-.75.41-1.27.74-1.56-2.59-.29-5.31-1.29-5.31-5.76 0-1.27.45-2.31 1.2-3.13-.12-.29-.52-1.47.12-3.08 0 0 .98-.31 3.21 1.2a11.2 11.2 0 0 1 5.84 0c2.22-1.51 3.2-1.2 3.2-1.2.65 1.61.24 2.79.12 3.08.75.82 1.2 1.86 1.2 3.13 0 4.48-2.73 5.46-5.32 5.75.42.36.79 1.07.79 2.16v3.2c0 .31.22.68.81.56A11.65 11.65 0 0 0 12 .65Z"/></svg></a><a href="{{linkedin}}" target="_blank" rel="noopener" aria-label="LinkedIn"><svg aria-hidden="true" class="icon linkedin" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.6 1.5h16.8c1.16 0 2.1.94 2.1 2.1v16.8c0 1.16-.94 2.1-2.1 2.1H3.6a2.1 2.1 0 0 1-2.1-2.1V3.6c0-1.16.94-2.1 2.1-2.1Zm1.2 8v9.8h3.1V9.5ZM6.36 4.6a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6ZM10 9.5v9.8h3.06v-4.84c0-1.3.25-2.55 1.88-2.55 1.61 0 1.64 1.46 1.64 2.64v4.75h3.06v-5.36c0-2.63-.57-4.68-3.65-4.68-1.48 0-2.47.82-2.87 1.56h-.04V9.5Z"/></svg></a><a href="mailto:{{email}}" aria-label="Email {{name}}"><svg aria-hidden="true" class="icon mail" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg></a></div>
+<a class="scroll" href="#work"><span class="mouse"></span>Scroll to explore</a>
+<button id="motion" aria-pressed="true"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="motionText">Motion on</span></button>
+</div>
+</section>
+<section id="work" class="block wrap">
+<h2>Selected work<b>.</b></h2>
+<div class="projects"></div>
+</section>
+<section id="experience" class="block wrap">
+<h2>Experience<b>.</b></h2><div class="timeline"></div></section>
+<section id="about" class="block wrap"><h2>About me<b>.</b></h2>
+<div class="columns"><div><p id="story"></p><h3>Education</h3><p id="degree"></p><p id="school"></p><h3>Languages</h3><p id="languages"></p></div><div id="skills"></div></div></section>
+<section id="contact"><div class="wrap">
+<h2>Get in touch<b>.</b></h2>
+<div class="address"><a href="mailto:{{email}}">{{email}}</a><button aria-label="Copy email" id="copy"><svg aria-hidden="true" class="icon copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5V4q0-1-2-1H5q-2 0-2 2v9q0 2 2 2"/></svg></button></div>
+<div id="notice" role="status"></div>
+<footer><div class="social"><a href="{{github}}" aria-label="GitHub" target="_blank" rel="noopener"><svg aria-hidden="true" class="icon github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .65A11.65 11.65 0 0 0 8.31 23.36c.58.11.8-.25.8-.56v-2.18c-3.25.7-3.94-1.38-3.94-1.38-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.78 2.72 1.27 3.39.97.11-.75.41-1.27.74-1.56-2.59-.29-5.31-1.29-5.31-5.76 0-1.27.45-2.31 1.2-3.13-.12-.29-.52-1.47.12-3.08 0 0 .98-.31 3.21 1.2a11.2 11.2 0 0 1 5.84 0c2.22-1.51 3.2-1.2 3.2-1.2.65 1.61.24 2.79.12 3.08.75.82 1.2 1.86 1.2 3.13 0 4.48-2.73 5.46-5.32 5.75.42.36.79 1.07.79 2.16v3.2c0 .31.22.68.81.56A11.65 11.65 0 0 0 12 .65Z"/></svg></a><a href="{{linkedin}}" target="_blank" rel="noopener" aria-label="LinkedIn"><svg aria-hidden="true" class="icon linkedin" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.6 1.5h16.8c1.16 0 2.1.94 2.1 2.1v16.8c0 1.16-.94 2.1-2.1 2.1H3.6a2.1 2.1 0 0 1-2.1-2.1V3.6c0-1.16.94-2.1 2.1-2.1Zm1.2 8v9.8h3.1V9.5ZM6.36 4.6a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6ZM10 9.5v9.8h3.06v-4.84c0-1.3.25-2.55 1.88-2.55 1.61 0 1.64 1.46 1.64 2.64v4.75h3.06v-5.36c0-2.63-.57-4.68-3.65-4.68-1.48 0-2.47.82-2.87 1.56h-.04V9.5Z"/></svg></a><a href="mailto:{{email}}" aria-label="Email {{name}}"><svg aria-hidden="true" class="icon mail" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg></a></div><a href="#home">Back to top</a></footer>
+</div></section>
+</main>
+<dialog aria-labelledby="project-title"><button class="dismiss" aria-label="Close project"><svg aria-hidden="true" class="icon close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button><div id="detail"></div></dialog>
+</body></html>
