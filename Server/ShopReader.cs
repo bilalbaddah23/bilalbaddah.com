@@ -283,8 +283,8 @@ static class ShopReader
     }
 
     // The last part of a product's web address. At most 60 characters and a number, so a long name doesn't give a
-    // long link, and it stays the same when the shop is saved and read again.
-    static string Address(string text) => Slug(text) is not { Length: > 0 } id ? "item" : Regex.IsMatch(id, @"^.{1,60}?(-\d{1,3})?$") ? id : id[..60].TrimEnd('-');
+    // long link, and it stays the same when the shop is saved and read again. IIS never opens an address with /bin.
+    static string Address(string text) => Slug(text) is not { Length: > 0 } id ? "item" : id == "bin" ? "bin-1" : Regex.IsMatch(id, @"^.{1,60}?(-\d{1,3})?$") ? id : id[..60].TrimEnd('-');
 
     public static string Slug(string text) => Regex.Replace(Regex.Replace(text.Normalize(NormalizationForm.FormD).ToLowerInvariant(), @"\p{Mn}+|['’]", ""), "[^a-z0-9]+", "-").Trim('-');
 

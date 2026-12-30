@@ -157,7 +157,9 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   await works(save('lily', s => s.products.reverse()), 'another order');
   assert.deepEqual(await ids(), were);
   assert.equal((await owner.go('/lily/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: 'LONG', items: [{ id: two, n: 1 }] }) })).status, 204);
-  await works(save('lily', s => { s.products = s.products.filter(p => p.name !== long).reverse(); }), 'without them');
+  await works(save('lily', s => { s.products = s.products.filter(p => p.name !== long).reverse(); s.products.push({ name: 'Bin', photos: s.products[0].photos }); }), 'without them');
+  assert.equal(Object.keys(await ids()).at(-1), 'bin-1', 'IIS never opens an address with /bin');
+  await works(save('lily', s => { s.products.pop(); }), 'without the bin');
 
   let accepted = 4;
   while ((await order({ code: 'N' + (1000 + accepted) })).status === 204) accepted++;
