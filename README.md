@@ -1,22 +1,27 @@
 # bilalbaddah.com
 
-WebBloom's demo shops, and the private dashboard behind them. ASP.NET Core 10 on IIS, without a database.
+WebBloom's websites for small shops, and the private dashboard behind them. ASP.NET Core 10 on IIS, without a database.
 
 | Address | What it is |
 | --- | --- |
-| `/shop-name/` | A demo shop. Everyone with the link can open it. Search engines are asked not to list it |
-| `/admin` | The dashboard. Only the owner can sign in |
+| `/shop-name/` | A shop. Everyone with the link can open it. Search engines are asked not to list a demo |
+| `/admin` | The dashboard for the owner. A client who signs in here only sees their own shop |
+| `/admin/edit/shop-name` | Edit a shop, with a live preview |
 | `/` | Goes to the dashboard |
+| `client-domain.com` | A client's website on their own domain |
 
 ## Add shops
 
 1. Put the shops in a **public** repository of `bilalbaddah23`, one folder for each shop. The folder name becomes the address, so `rose-boutique/` opens at `bilalbaddah.com/rose-boutique`.
-2. In the dashboard, write the name of the repository and press **Add**. Adding the same repository again updates its shops and keeps their status, notes and visits.
+2. In the dashboard, write the name of the repository and press **Add**. You can write several names with a space in between. Adding the same repository again updates its shops and keeps their status, notes, visits and orders. A shop that was edited in the dashboard, or that is a client's real website, is not replaced.
 
-A shop is a folder with either:
+A shop is one of these:
 
-- `shop.json` and `photos/`. It is shown in the WebBloom design.
-- ready-made pages with their own `index.html`. They are shown as they are, so their links must be relative.
+- A folder with `shop.json` and `photos/`. It is shown in the WebBloom design and can be edited.
+- A folder with ready-made pages and their own `index.html`. They are shown as they are, so their links must be relative. **Edit → Make it editable** moves the products, photos and contacts into the WebBloom design. The old pages are kept.
+- One of the first shops, which were programs with `src/Content/catalog.json`. They become an editable shop when they are added.
+
+A repository with one shop at its top gives the shop its own name. A shop can also be started without GitHub, with **New website by hand**.
 
 ### shop.json
 
@@ -28,15 +33,15 @@ Only `name` and `products` are needed. Anything else can be left out.
   "sells": "Dresses and shoes", "sells_ar": "فساتين وأحذية",
   "look": "soft",
   "colors": { "main": "#c2185b", "background": "#fff7f9" },
-  "logo": "photos/logo.png", "hero": "photos/1.jpg",
+  "logo": "photos/logo.png", "hero": "photos/1.jpg", "notice": "Closed on Sunday",
   "tagline": "New dresses every week", "about": "A small shop in Tyre.",
   "city": "Tyre", "address": "Main street", "map": "https://maps.app.goo.gl/…", "hours": "Every day 10:00 to 20:00",
-  "instagram": "rose.boutique", "whatsapp": "03 123 456", "phone": "03 123 456",
-  "delivery": "All Lebanon, $4", "payment": "Cash on delivery", "exchange": "Within 3 days", "currency": "USD",
+  "instagram": "rose.boutique", "whatsapp": "03 123 456", "phone": "03 123 456", "facebook": "rose.boutique", "tiktok": "rose.boutique",
+  "delivery": "All Lebanon in 2 days", "delivery_fee": 4, "free_delivery_from": 100, "payment": "Cash on delivery", "exchange": "Within 3 days", "currency": "USD",
   "products": [
     {
       "id": "red-dress", "name": "Red dress", "name_ar": "فستان أحمر", "type": "Dresses", "type_ar": "فساتين",
-      "price": 45, "old_price": 60, "price_is_demo": true, "sizes": ["S", "M", "L"], "colors": ["red", "black"],
+      "price": 45, "old_price": 60, "price_is_demo": true, "sold_out": false, "hidden": false, "sizes": ["S", "M", "L"], "colors": ["red", "black"],
       "text": "Long dress with a belt.", "photos": ["photos/1.jpg", "photos/2.jpg"], "post": "https://www.instagram.com/p/…"
     }
   ],
@@ -45,6 +50,7 @@ Only `name` and `products` are needed. Anything else can be left out.
 ```
 
 - `look` is `bold`, `soft` or `clean`.
+- Every text can also have an Arabic version with `_ar` behind its name.
 - `price_is_demo` shows “demo price” beside the price.
 - `research` is only for the dashboard. It is never sent to visitors.
 - Mistakes don't stop a shop. The dashboard lists them under **More**, for example a missing photo or a product without a price.
@@ -55,15 +61,38 @@ Only `name` and `products` are needed. Anything else can be left out.
 
 ## Dashboard
 
-- **Shops**: add and update shops, set a status, write notes, send the first message, delete.
+- **Shops**: add, edit and update shops, set a status, write notes, send the first message, delete.
 - **Old websites**: the older websites on the same server. Tick them and press Delete.
 - **Settings**: the message for new shops, the password, and the date of the security certificate.
 
 Each shop shows how often it was opened since the message was sent. One person counts once per half hour. Robots, link previews and the signed-in owner don't count. No visitor addresses are stored.
 
-### How old websites are deleted
+### Edit a shop
 
-The website itself can't touch other websites on the server. A small helper does that: the same program, started every minute by a scheduled task with `dotnet Portfolio.dll --server-helper helper.json`. It sends the list of websites to the dashboard, checks every requested name against its own list, then removes the IIS website, its app pool, its certificate binding and renewal, and its folder. `helper.json` is on the server and only administrators can change it:
+Works on a computer and on a phone. Nothing is public before you press **Save**, and then it is online at once.
+
+- **Products**: name, price, old price, sizes, colours, text and photos. Add, copy, hide, mark as sold out, delete, and move them by hand. **Change prices** changes many at once.
+- **Shop**: name and texts, contacts, address and hours, delivery, payment, and a line at the top of the website.
+- **Design**: look, colours, logo and cover photo.
+- **Orders**: a copy of every order that customers send by WhatsApp or Instagram. Orders are removed after a year.
+- **Website**: link and visits, demo or real, own domain, the client's sign-in, pause, earlier versions, and a copy of everything.
+
+Photos are made smaller in the browser before they are sent. The last 15 versions of a shop are kept, and one of each day before that for 30 days.
+
+### When a shop buys its website
+
+1. **Website → Real website**. Nothing says demo any more and Google may list it. Demo prices have to be confirmed or removed first. A real website can't be deleted or replaced from GitHub by mistake.
+2. **Sign-in for the client** makes a username and password. The client can change products, texts, design and orders of this shop and nothing else.
+3. **Own domain**: at the company where the domain was bought, point it to the server as the dashboard shows. Then press Connect. The server helper adds the host names to IIS and gets a free certificate. The old address sends visitors to the new one.
+
+### The server helper
+
+The website itself can't change IIS or touch other websites on the server. A small helper does that: the same program, started every minute by a scheduled task with `dotnet Portfolio.dll --server-helper helper.json`. It checks everything again itself:
+
+- **Old websites**: it sends the list to the dashboard. For every chosen name it removes the IIS website, its app pool, its certificate binding and renewal, and its folder.
+- **Own domains**: it checks that the domain points to this server and that no other website uses it. Then it adds the domain to IIS and asks simple-acme for a certificate.
+
+`helper.json` is on the server and only administrators can change it:
 
 | Setting | What it is |
 | --- | --- |
@@ -71,12 +100,15 @@ The website itself can't touch other websites on the server. A small helper does
 | `sites` | Only websites inside this folder can be deleted |
 | `protect` | Names that are never deleted, also as a part of a longer name |
 | `extras` | Other old folders that may be deleted |
+| `site`, `address`, `email`, `wacs` | For own domains: the IIS website of the shops, the IP address of the server, the address for Let's Encrypt, and the path of simple-acme |
 
 ## Security
 
 - The password is stored as a salted PBKDF2-SHA256 hash (600,000 iterations) in `App_Data/admin.json` on the server, never in Git. A new password signs out every other browser.
 - Sign-in works only over HTTPS or from the server itself, with five attempts per address in 15 minutes.
 - Shops share the address with the dashboard, so their pages may only load their own files and can't call the dashboard.
+- A client's sign-in is checked on the server for every request: their own shop, and only the parts that are theirs.
+- Uploaded photos are checked by their content and get a new name.
 - Only repositories of `bilalbaddah23` can be added, and only file types a website needs are unpacked.
 - Forgot the password? Open the site folder on the server and run `dotnet Portfolio.dll --set-admin bilaladmin`.
 
@@ -98,17 +130,17 @@ dotnet publish -c Release -o out
 node tests/site.mjs out
 ```
 
-The test needs Node.js 22. It works in a temporary folder with a pretend GitHub and a pretend Windows server.
+The test needs Node.js 22. It works in a temporary folder with a pretend GitHub, a pretend Windows server and a pretend DNS. `tests/dashboard.mjs` tests the dashboard and `tests/editing.mjs` everything about editing, clients and domains; `site.mjs` runs both at the same time.
 
 ## Put it online
 
-Every push to `main` runs `.github/workflows/release.yml`, which builds and tests the site and puts the ready-to-run files on the `release` branch. The install script on the server downloads that branch. It is kept outside this repository. It replaces the program and keeps `App_Data` (account, shop list, visits) and the shops.
+Every push to `main` runs `.github/workflows/release.yml`, which builds and tests the site and puts the ready-to-run files on the `release` branch. The install script on the server downloads that branch. It is kept outside this repository. It replaces the program and keeps `App_Data` (account, shop list, visits, orders) and the shops.
 
 ## Files
 
 | Path | What is in it |
 | --- | --- |
-| `Program.cs` | Addresses, sign-in and the dashboard's API |
-| `Server/` | Shops, GitHub import, visits, old websites and the server helper |
+| `Program.cs` | Start, addresses and security headers |
+| `Server/` | Shops, GitHub import, editing, orders, visits, sign-in, own domains and the server helper |
 | `Shop/` | The shop design |
-| `Content/`, `wwwroot/` | Sign-in page and dashboard |
+| `Content/`, `wwwroot/admin/` | Sign-in page, dashboard and editor |

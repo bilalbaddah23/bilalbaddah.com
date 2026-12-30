@@ -28,7 +28,7 @@ if (basename(__filename) === 'wacs') {
   if (hosts[0].includes('nocert')) { console.log('Error: unable to validate'); process.exit(1); }
   bindings(head => head.endsWith('id="' + value('siteid') + '"'), site => hosts.reduce((s, host) => s.replace(line('https', host), '').replace('</bindings>', line('https', host) + '</bindings>'), site));
   mkdirSync(join(here, 'renewals', 'acme-v02'), { recursive: true });
-  writeFileSync(join(here, 'renewals', 'acme-v02', hosts[0] + '.renewal.json'), JSON.stringify({ TargetPluginOptions: { IncludeSiteIds: [+value('siteid')], IncludeHosts: hosts } }));
+  writeFileSync(join(here, 'renewals', 'acme-v02', value('id') + '.renewal.json'), JSON.stringify({ TargetPluginOptions: { IncludeSiteIds: [+value('siteid')], IncludeHosts: hosts } }));
 }
 console.log(args[0] === 'list' ? '' : 'done');
 `;

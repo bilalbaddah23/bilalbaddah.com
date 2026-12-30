@@ -185,8 +185,8 @@ pre{margin:0;padding:14px 16px;border-radius:10px;background:var(--bg);font:450 
 /* Messages must not cover the switches of the preview, or the buttons at the bottom of a phone. */
 @media(min-width:1000px){.editor .toast{top:8px}}
 @media(max-width:999px){
-  .editor .toast{top:auto;bottom:calc(80px + env(safe-area-inset-bottom));transform:translate(-50%,180px)}
-  .editor .toast.on{transform:translate(-50%,0)}
+  .editor .toast{top:auto;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateY(180px)}
+  .editor .toast.on{transform:none}
   .editor{display:block;height:auto;overflow:visible}
   .editor header{height:56px;gap:10px;padding:0 14px}
   #back span{display:none}

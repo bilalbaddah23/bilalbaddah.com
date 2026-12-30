@@ -172,8 +172,7 @@ static class ShopReader
                 lost += wanted.Length - photos.Length;
                 var hidden = Flag(p, "hidden");
                 if (photos.Length == 0 && !hidden) noPhoto.Add(title);
-                var id = Slug(Text(p, "id", 60) ?? title);
-                if (id.Length == 0) id = "item";
+                var id = Address(Text(p, "id", 200) ?? title);
                 for (var (unique, n) = (id, 2); !ids.Add(id); n++) id = $"{unique}-{n}";
                 var price = Price(p, "price");
                 var old = Price(p, "old_price");
@@ -210,7 +209,7 @@ static class ShopReader
         if (small > 0) notes.Add(small == 1 ? "1 product photo is small and can look blurry." : $"{small} product photos are small and can look blurry.");
         var noPrice = seen.Count(p => p.Price is null);
         if (noPrice > 0) notes.Add(noPrice == 1 ? "1 product has no price." : $"{noPrice} products have no price.");
-        if (demo > 0) notes.Add($"{demo} of {seen.Count} prices are demo prices.");
+        if (demo > 0) notes.Add(demo == 1 ? "1 price is a demo price." : $"{demo} of {seen.Count} prices are demo prices.");
         var missing = Texts(research, "missing", 12, 80);
         if (missing.Length > 0) notes.Add("Not found: " + string.Join(", ", missing) + ".");
 
@@ -282,6 +281,10 @@ static class ShopReader
         }
         return value is > 0 and < 10_000_000_000 || zero && value == 0 ? Math.Round(value.Value, 2) / 1.00m : null;
     }
+
+    // The last part of a product's web address. At most 60 characters and a number, so a long name doesn't give a
+    // long link, and it stays the same when the shop is saved and read again.
+    static string Address(string text) => Slug(text) is not { Length: > 0 } id ? "item" : Regex.IsMatch(id, @"^.{1,60}?(-\d{1,3})?$") ? id : id[..60].TrimEnd('-');
 
     public static string Slug(string text) => Regex.Replace(Regex.Replace(text.Normalize(NormalizationForm.FormD).ToLowerInvariant(), @"\p{Mn}+|['’]", ""), "[^a-z0-9]+", "-").Trim('-');
 

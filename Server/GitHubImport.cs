@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 
@@ -6,15 +7,17 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
 {
     public sealed class Job
     {
-        public required string Repo { get; init; }
+        public required string Source { get; init; }    // what was written in the box: one repository or more
+        public required string Repo { get; set; }       // the one it is working on
         public string Step { get; set; } = "Starting";
         public bool Running { get; set; } = true;
         public string? Error { get; set; }
-        public List<string> Added { get; } = [];
-        public List<string> Updated { get; } = [];
-        public List<string> Deleted { get; } = [];
-        public List<string> Kept { get; } = [];     // changed in the dashboard, so not replaced
-        public List<string> Problems { get; } = [];
+        // The dashboard reads these while the import still adds to them.
+        public ConcurrentQueue<string> Added { get; } = [];
+        public ConcurrentQueue<string> Updated { get; } = [];
+        public ConcurrentQueue<string> Deleted { get; } = [];
+        public ConcurrentQueue<string> Kept { get; } = [];     // changed in the dashboard, so not replaced
+        public ConcurrentQueue<string> Problems { get; } = [];
     }
 
     const long MaxDownload = 1_000_000_000, MaxShop = 400_000_000, MaxFile = 60_000_000;
@@ -24,34 +27,48 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
     readonly Lock gate = new();
     public Job? Current { get; private set; }
 
-    // Accepts "webbloom-shops-01", "owner/webbloom-shops-01" and the address of the repository.
+    // Accepts "webbloom-shops-01", "owner/webbloom-shops-01" and the address of the repository, or several of them
+    // with a space or a comma in between.
     public string? Start(string? source, string? only = null, bool restore = false, bool replace = false)
     {
-        var m = Regex.Match(source?.Trim() ?? "", @"^(?:(?:https?://)?(?:www\.)?github\.com/)?(?:([A-Za-z0-9-]+)/)?([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:/.*)?$");
-        if (!m.Success || m.Groups[2].Value is "." or "..") return "Write the name of a GitHub repository, for example webbloom-shops-01.";
-        if (m.Groups[1].Success && !m.Groups[1].Value.Equals(owner, StringComparison.OrdinalIgnoreCase)) return $"Only repositories of {owner} can be added.";
+        var repos = new List<string>();
+        foreach (var part in (source ?? "").Split([' ', ',', ';', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var m = Regex.Match(part, @"^(?:(?:https?://)?(?:www\.)?github\.com/)?(?:([A-Za-z0-9-]+)/)?([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:/.*)?$");
+            if (!m.Success || m.Groups[2].Value is "." or "..") return $"“{(part.Length > 60 ? part[..60] + "…" : part)}” is not the name of a GitHub repository. Write it like this: webbloom-shops-01.";
+            if (m.Groups[1].Success && !m.Groups[1].Value.Equals(owner, StringComparison.OrdinalIgnoreCase)) return $"Only repositories of {owner} can be added.";
+            if (!repos.Contains(m.Groups[2].Value, StringComparer.OrdinalIgnoreCase)) repos.Add(m.Groups[2].Value);
+        }
+        if (repos.Count == 0) return "Write the name of a GitHub repository, for example webbloom-shops-01.";
         lock (gate)
         {
             if (Current is { Running: true }) return $"Still working on {Current.Repo}. Wait until it is done.";
-            Current = new() { Repo = m.Groups[2].Value };
+            Current = new() { Source = string.Join(' ', repos), Repo = repos[0] };
         }
         var job = Current;
         _ = Task.Run(async () =>
         {
-            try { await Run(job, only, restore, replace); }
-            catch (Exception e)
+            for (var n = 0; n < repos.Count; n++)
             {
-                log.LogError(e, "Import of {Repo} failed", job.Repo);
-                job.Error ??= e switch
+                job.Repo = repos[n];
+                var progress = repos.Count == 1 ? "" : $"{repos[n]} ({n + 1} of {repos.Count}): ";
+                try { await Run(job, progress, only, restore, replace); }
+                catch (Exception e)
                 {
-                    InvalidDataException => e.Message,
-                    HttpRequestException or TaskCanceledException => "GitHub didn't answer. Try again in a minute.",
-                    UnauthorizedAccessException => "The site can't write to its shops folder. Run the install script again to fix the permissions.",
-                    IOException when Free() < 50_000_000 => "The server disk is full.",
-                    _ => "Something went wrong: " + e.Message,
-                };
+                    log.LogError(e, "Import of {Repo} failed", job.Repo);
+                    var problem = e switch
+                    {
+                        InvalidDataException => e.Message,
+                        HttpRequestException or TaskCanceledException => "GitHub didn't answer. Try again in a minute.",
+                        UnauthorizedAccessException => "The site can't write to its shops folder. Run the install script again to fix the permissions.",
+                        IOException when Free() < 50_000_000 => "The server disk is full.",
+                        _ => "Something went wrong: " + e.Message,
+                    };
+                    // One wrong name doesn't stop the others.
+                    if (repos.Count == 1) job.Error = problem; else job.Problems.Enqueue($"{repos[n]}: {problem}");
+                }
             }
-            finally { job.Running = false; }
+            job.Running = false;
         });
         return null;
     }
@@ -62,13 +79,14 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return long.MaxValue; }
     }
 
-    async Task Run(Job job, string? only, bool restore, bool replace)
+    async Task Run(Job job, string progress, string? only, bool restore, bool replace)
     {
+        var before = (Added: job.Added.Count, Updated: job.Updated.Count, Problems: job.Problems.Count, All: Total(job));
         Directory.CreateDirectory(catalog.Root);
         var zip = Path.Combine(catalog.Root, $"download-{Guid.NewGuid():N}.zip");
         try
         {
-            job.Step = "Downloading from GitHub";
+            job.Step = progress + "Downloading from GitHub";
             using (var response = await http.GetAsync(address.Replace("{owner}", owner).Replace("{repo}", job.Repo), HttpCompletionOption.ResponseHeadersRead))
             {
                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -82,24 +100,25 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
                 {
                     await to.WriteAsync(buffer.AsMemory(0, n));
                     if ((total += n) > MaxDownload) throw new InvalidDataException("This repository is bigger than 1 GB. Split the shops over two repositories.");
-                    job.Step = $"Downloading from GitHub, {total / 1_000_000} MB";
+                    job.Step = $"{progress}Downloading from GitHub, {total / 1_000_000} MB";
                 }
             }
-            job.Step = "Unpacking";
+            job.Step = progress + "Unpacking";
             using var archive = ZipFile.OpenRead(zip);
-            Unpack(job, archive, only, restore, replace);
+            Unpack(job, archive, progress, only, restore, replace);
         }
         finally
         {
             try { File.Delete(zip); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        if (job.Added.Count + job.Updated.Count == 0 && job.Problems.Count + job.Deleted.Count + job.Kept.Count == 0)
-            job.Error = only is null ? "No shops found. A shop is a folder with shop.json and photos, or with its own index.html." : "This shop is no longer in the repository.";
-        job.Step = "Done";
-        log.LogInformation("Import of {Repo}: {Added} added, {Updated} updated, {Problems} problems", job.Repo, job.Added.Count, job.Updated.Count, job.Problems.Count);
+        if (Total(job) == before.All)
+            throw new InvalidDataException(only is null ? "No shops found. A shop is a folder with shop.json and photos, or with its own index.html." : "This shop is no longer in the repository.");
+        log.LogInformation("Import of {Repo}: {Added} added, {Updated} updated, {Problems} problems", job.Repo, job.Added.Count - before.Added, job.Updated.Count - before.Updated, job.Problems.Count - before.Problems);
     }
 
-    void Unpack(Job job, ZipArchive archive, string? only, bool restore, bool replace)
+    static int Total(Job job) => job.Added.Count + job.Updated.Count + job.Deleted.Count + job.Kept.Count + job.Problems.Count;
+
+    void Unpack(Job job, ZipArchive archive, string progress, string? only, bool restore, bool replace)
     {
         // GitHub writes the commit into the zip comment and puts everything in one folder.
         var commit = Regex.IsMatch(archive.Comment, "^[0-9a-f]{40}$") ? archive.Comment : null;
@@ -107,19 +126,19 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             .Select(e => (Entry: e, Path: e.FullName[(e.FullName.IndexOf('/') + 1)..])).Where(f => Safe(f.Path)).ToList();
         var shops = FindShops([.. files.Select(f => f.Path)]);
         var names = new HashSet<string>();
-        foreach (var path in shops)
+        foreach (var (path, home) in shops)
         {
-            var folder = path.Length == 0 ? job.Repo : path[(path.LastIndexOf('/') + 1)..];
+            var folder = home.Length == 0 ? job.Repo : home[(home.LastIndexOf('/') + 1)..];
             var slug = ShopReader.Slug(folder);
             if (only is not null && slug != only) continue;
-            if (!ShopCatalog.GoodName(slug)) { job.Problems.Add($"{folder}: this folder name can't be used as a web address."); continue; }
-            if (!names.Add(slug)) { job.Problems.Add($"{slug}: this folder name is there twice."); continue; }
+            if (!ShopCatalog.GoodName(slug)) { job.Problems.Enqueue($"{folder}: this folder name can't be used as a web address."); continue; }
+            if (!names.Add(slug)) { job.Problems.Enqueue($"{slug}: this folder name is there twice."); continue; }
             var known = catalog.Find(slug);
-            if (known is not null && known.Repo != job.Repo) { job.Problems.Add($"{slug}: there is already a shop with this name{(known.Repo.Length > 0 ? ", from " + known.Repo : "")}."); continue; }
+            if (known is not null && known.Repo != job.Repo) { job.Problems.Enqueue($"{slug}: there is already a shop with this name{(known.Repo.Length > 0 ? ", from " + known.Repo : "")}."); continue; }
             // Work that was done in the editor is only replaced on purpose, and a client's website never is.
-            if (known is { Real: true } || known is { Edited: not null } && !(replace && only == slug)) { job.Kept.Add(slug); continue; }
-            if (!restore && only is null && catalog.WasDeleted(job.Repo, slug)) { job.Deleted.Add(slug); continue; }
-            job.Step = $"Adding {slug}";
+            if (known is { Real: true } || known is { Edited: not null } && !(replace && only == slug)) { job.Kept.Enqueue(slug); continue; }
+            if (!restore && only is null && catalog.WasDeleted(job.Repo, slug)) { job.Deleted.Enqueue(slug); continue; }
+            job.Step = progress.Length > 0 ? progress + "Adding" : $"Adding {slug}";
             var target = catalog.NewFolder(slug);
             var root = Path.Combine(catalog.Root, target);
             try
@@ -128,12 +147,13 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
                 long left = MaxShop;
                 foreach (var (entry, name) in files.Where(f => f.Path.StartsWith(prefix, StringComparison.Ordinal)))
                     if (ShopSite.TypeOf(name) is not null) Extract(entry, Path.Combine(root, name[prefix.Length..].Replace('/', Path.DirectorySeparatorChar)), ref left);
-                (catalog.Put(slug, job.Repo, path, commit, target, ShopReader.Info(root, slug)) ? job.Added : job.Updated).Add(slug);
+                if (OlderShop.IsProgram(root)) OlderShop.Replace(root);
+                (catalog.Put(slug, job.Repo, path, commit, target, ShopReader.Info(root, slug)) ? job.Added : job.Updated).Enqueue(slug);
             }
             catch (InvalidDataException e)
             {
                 Files.TryDeleteFolder(root);
-                job.Problems.Add($"{slug}: {e.Message}");
+                job.Problems.Enqueue($"{slug}: {e.Message}");
             }
         }
     }
@@ -143,15 +163,18 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
         p.Length > 0 && p[0] != '.' && p[^1] is not ('.' or ' ') && !p.Any(c => c < 32 || "\\:*?\"<>|".Contains(c)) && !device.IsMatch(p) && p != "node_modules");
 
     // Every folder with shop.json is a shop. So is a folder with index.html, unless it is a page of another shop
-    // or only the list of shops at the top of the repository.
-    static List<string> FindShops(List<string> files)
+    // or only the list of shops at the top of the repository. The first shops are programs: src/Content/catalog.json
+    // and src/wwwroot, often with a finished copy in publish. "Home" is the folder that gives the shop its name.
+    static List<(string Path, string Home)> FindShops(List<string> files)
     {
         static string Parent(string path) => path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
         static bool Under(string path, string folder) => folder.Length == 0 || path.StartsWith(folder + "/", StringComparison.Ordinal);
         var data = files.Where(f => Path.GetFileName(f) == "shop.json").Select(Parent).ToHashSet();
         var pages = files.Where(f => Path.GetFileName(f) == "index.html").Select(Parent).Where(p => !data.Contains(p) && !data.Any(d => Under(p, d))).ToHashSet();
         if (pages.Contains("") && data.Count + pages.Count > 1 && !files.Any(f => !f.Contains('/') && (f.EndsWith(".css") || f.EndsWith(".js")))) pages.Remove("");
-        return [.. data.Concat(pages.Where(p => !pages.Any(o => o != p && Under(p, o)))).OrderBy(p => p, StringComparer.Ordinal)];
+        var programs = files.Where(f => f.EndsWith("/Content/catalog.json")).Select(f => Parent(Parent(f))).Where(p => files.Any(f => f.StartsWith(p + "/wwwroot/", StringComparison.Ordinal)))
+            .GroupBy(Parent).Where(g => !data.Any(d => Under(g.Key, d) || Under(d, g.Key))).Select(g => (Path: g.Max(StringComparer.Ordinal)!, Home: g.Key)).ToList();
+        return [.. data.Concat(pages.Where(p => !pages.Any(o => o != p && Under(p, o)) && !programs.Any(m => Under(p, m.Home)))).Select(p => (p, p)).Concat(programs).OrderBy(s => s.Item1, StringComparer.Ordinal)];
     }
 
     static void Extract(ZipArchiveEntry entry, string target, ref long left)

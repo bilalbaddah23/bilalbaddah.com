@@ -261,12 +261,10 @@ sealed partial class ShopCatalog
             if (Find(slug) is not { } shop) return Gone;
             if (shop.Editable) return null;
             var from = RootOf(shop);
-            if (OlderShop.Read(from, shop.Info) is not { } older) return "The products of this website can't be read automatically. Ask Claude to make it editable.";
+            if (OlderShop.Read(from, shop.Info, slug) is not { } older) return "The products of this website can't be read automatically. Ask Claude to make it editable.";
             var folder = NewFolder(slug);
             var root = Path.Combine(Root, folder);
-            Directory.CreateDirectory(Path.Combine(root, "photos"));
-            foreach (var (source, target) in older.Photos) File.Copy(Path.Combine(from, source), Path.Combine(root, target), true);
-            Files.Write(Path.Combine(root, "shop.json"), older.Json.ToJsonString(Files.Json));
+            OlderShop.Write(older, from, root);
             var info = ShopReader.Read(root).Info;
             var gone = shop.Other;
             (shop.Folder, shop.Other, shop.Info, shop.Edited, shop.Rev) = (folder, shop.Folder, info, DateTimeOffset.UtcNow, shop.Rev + 1);

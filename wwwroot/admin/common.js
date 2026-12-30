@@ -16,6 +16,7 @@ export function when(time) {
 export const photo = (base, src, version) => `${base}${src.split('/').map(encodeURIComponent).join('/')}?v=${version}`;
 
 // ---- The server ----
+// An error with "away" means that the website didn't answer at all, for example because it is just starting again.
 export const session = {};                  // user, shop (only for a client) and the token for changes
 export const start = async () => Object.assign(session, await api('/session'));
 export const on = { signedOut() { location.href = '/admin/login'; } };
@@ -23,12 +24,12 @@ export async function api(path, body, again) {
   const file = body instanceof Blob;
   let r;
   try { r = await fetch('/admin/api' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': file ? 'application/octet-stream' : 'application/json', 'X-CSRF-TOKEN': session.csrf }, body: file ? body : JSON.stringify(body) }); }
-  catch { throw Error('No connection to the server. Check your internet and try again.'); }
+  catch { throw Object.assign(Error('No connection to the server. Check your internet and try again.'), { away: true }); }
   if (r.status === 401) { on.signedOut(); throw Error('You are signed out.'); }
   const data = await r.json().catch(() => ({}));
   // Signing in or changing the password in another tab gives a new token.
   if (data.renew && !again) { await start(); return api(path, body, true); }
-  if (!r.ok) throw Object.assign(Error(data.error ?? (r.status === 413 ? 'This file is too big.' : 'Something went wrong. Try again.')), { data });
+  if (!r.ok) throw Object.assign(Error(data.error ?? (r.status === 413 ? 'This file is too big.' : 'Something went wrong. Try again.')), { data, away: r.status >= 500 && !data.error });
   return data;
 }
 export async function signOut() {

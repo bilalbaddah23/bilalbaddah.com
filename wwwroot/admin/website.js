@@ -80,14 +80,22 @@ export async function websiteTab(box, about) {
   async function look(check = true) {
     clearTimeout(timer);
     if (!about.site.owner || !about.site.real) return;
-    const next = await api(`${manage}/domain?check=${check}`);
+    let next;
+    try { next = await api(`${manage}/domain?check=${check}`); }
+    catch (e) {
+      // Windows starts the website again when it gets a new domain, so for a moment there can be no answer.
+      if (!e.away || !domain?.busy || !alive()) throw e;
+      wait();
+      return;
+    }
     // While the server is working the records are not looked up again and again.
     const before = domain;
     domain = { ...next, records: next.records ?? before?.records };
     if (!alive()) return;
     if (domain.connected && before && !before.connected) await done(`https://${domain.domain} works.`); else drawDomain();
-    if (domain.busy) timer = setTimeout(() => attempt(() => look(false)), 4000);
+    if (domain.busy) wait();
   }
+  function wait() { clearTimeout(timer); timer = setTimeout(() => attempt(() => look(false)), 4000); }
   // Only this part, so nothing moves while someone is writing in another one.
   function drawDomain() { const part = $('#domain', box); if (part && !part.contains(document.activeElement?.closest('input'))) part.outerHTML = String(parts.domain(about.site)); }
   // The list on the dashboard and the pill at the top follow every change.
@@ -115,7 +123,7 @@ export async function websiteTab(box, about) {
     async editable() { await api(`${manage}/editable`, {}); about.restart(); },
     async pause() { const paused = !about.site.paused; await api(manage, { paused }); await done(paused ? 'The website is paused.' : 'The website is on again.'); },
     look: () => { domain.records = null; drawDomain(); return look(); },
-    async connect() { domain = { ...await api(`${manage}/domain`, { connect: true }), busy: true }; drawDomain(); timer = setTimeout(() => attempt(() => look(false)), 4000); },
+    async connect() { domain = { ...await api(`${manage}/domain`, { connect: true }), busy: true }; drawDomain(); wait(); },
     async disconnect() {
       if (!await ask(`Remove ${domain.domain}?`, 'The website stays online at its bilalbaddah.com address. The domain itself still belongs to its owner.', [['yes', 'Remove', 'red']])) return;
       domain = await api(`${manage}/domain`, { remove: true });

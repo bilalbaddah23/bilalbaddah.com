@@ -38,7 +38,7 @@ async function loadShops() {
 async function showShops() {
   main.innerHTML = h`<div class="head"><h1>Shops</h1><button type="button" class="btn" data-new>New website by hand</button></div>
     ${session.weak ? h`<p class="notice">Your password is short, so it is easy to guess. It opens every website here. <a href="#settings">Choose a longer one</a></p>` : ''}
-    <form id="add" class="add"><label for="repo">Add shops from GitHub</label><div class="row"><input id="repo" name="repo" placeholder="webbloom-shops-01" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="200"><button class="btn main">Add</button></div><div id="job" role="status"></div></form>
+    <form id="add" class="add"><label for="repo">Add shops from GitHub</label><div class="row"><input id="repo" name="repo" placeholder="webbloom-shops-01" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="6000"><button class="btn main">Add</button></div><div id="job" role="status"></div></form>
     <div id="tools"></div><ul id="list" class="list"></ul><div id="bulk"></div>`;
   await loadShops();
   if (route() !== 'shops') return;
@@ -49,7 +49,8 @@ async function showShops() {
 const shown = () => shops.filter(s => (filter === 'all' || s.status === filter) && (!words || `${s.name} ${s.slug} ${s.instagram ?? ''} ${s.city ?? ''} ${s.repo} ${s.notes ?? ''}`.toLowerCase().includes(words)));
 function drawTools() {
   const count = key => key === 'all' ? shops.length : shops.filter(s => s.status === key).length;
-  const repos = [...new Set(shops.map(s => s.repo).filter(Boolean))];
+  // Repositories with one shop would make this line long. Their name can be written in the box again.
+  const repos = [...new Set(shops.map(s => s.repo).filter((r, i, all) => r && all.indexOf(r) !== i))];
   $('#tools').innerHTML = shops.length ? h`${repos.length ? h`<p class="again">Changed something on GitHub? Update ${repos.map((r, i) => h`${i ? ', ' : ''}<button class="link" data-again="${r}">${r}</button>`)}</p>` : ''}
     <div class="tools"><input type="search" id="search" placeholder="Search a shop" aria-label="Search a shop" value="${words}"><div class="chips">${['all', ...Object.keys(statuses)].filter(k => k === 'all' || k === filter || count(k)).map(k => h`<button class="chip" data-filter="${k}" aria-pressed="${String(filter === k)}">${statuses[k] ?? 'All'} <b>${count(k)}</b></button>`)}</div></div>` : '';
 }
@@ -157,10 +158,10 @@ function drawJob() {
   if (!box) return;
   $('#add .btn').disabled = !!job?.running;
   const names = list => list.map(x => shop(x)?.name ?? x).join(', ');
-  box.innerHTML = !job ? h`<p class="hint">Adding the same repository again updates its shops.</p>` : job.running ? h`<p class="busy">${job.step}…</p>` : job.error ? h`<p class="bad">${job.error}</p>`
+  box.innerHTML = !job ? h`<p class="hint">You can write several names, with a space in between. Adding the same one again updates its shops.</p>` : job.running ? h`<p class="busy">${job.step}…</p>` : job.error ? h`<p class="bad">${job.error}</p>`
     : h`<p class="good">${[job.added.length && `${some(job.added.length, 'shop')} added`, job.updated.length && `${some(job.updated.length, 'shop')} updated`].filter(Boolean).join(', ') || 'Nothing new'}.</p>
       ${job.kept.length ? h`<p>Not updated, so nothing you changed here is lost: ${names(job.kept)}. To take the version from GitHub anyway, open More next to a shop.</p>` : ''}
-      ${job.deleted.length ? h`<p>You deleted ${names(job.deleted)} before, so ${job.deleted.length === 1 ? 'it was' : 'they were'} not added. <button type="button" class="link" data-restore="${job.repo}">Add again</button></p>` : ''}
+      ${job.deleted.length ? h`<p>You deleted ${names(job.deleted)} before, so ${job.deleted.length === 1 ? 'it was' : 'they were'} not added. <button type="button" class="link" data-restore="${job.source}">Add again</button></p>` : ''}
       ${job.problems.length ? h`<p class="bad">Not added:</p><ul>${job.problems.map(p => h`<li>${p}</li>`)}</ul>` : ''}`;
 }
 

@@ -258,7 +258,8 @@ static class ServerHelper
                 Command(settings.AppCmd, "set", "site", "/site.name:" + site.Name, $"/+bindings.[protocol='http',bindingInformation='*:80:{host}']");
             if (Shops(Iis())?.Hosts.Contains(domain) != true) return "IIS did not accept the domain.";
             if (ready.All(site.Secure.Contains)) return null;
-            var answer = Command(settings.Wacs, "--source", "iis", "--siteid", id, "--host", string.Join(',', ready), "--installation", "iis", "--emailaddress", settings.Email, "--accepttos");
+            // The fixed id gives every domain exactly one certificate, also when www is added to it later.
+            var answer = Command(settings.Wacs, "--source", "iis", "--siteid", id, "--host", string.Join(',', ready), "--id", "webbloom-" + domain, "--installation", "iis", "--emailaddress", settings.Email, "--accepttos");
             Log(answer);
             return Shops(Iis())?.Secure.Contains(domain) == true ? null : "The free certificate could not be made. Wait ten minutes and try again. The reason is in the file log.txt in C:\\Tools\\WebBloom-Server.";
         }

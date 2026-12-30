@@ -83,13 +83,15 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, run, start, st
   assert.equal((await admin.post('/message', { text: 'x' }, { Origin: 'https://evil.example' })).status, 403);
 
   // Adding shops
-  for (const [repo, text] of [['', /Write the name/], ['a b', /Write the name/], ['someone-else/shop', /Only repositories of bilalbaddah23/]]) assert.match((await admin.add(repo)).error, text);
+  for (const [repo, text] of [['', /Write the name/], ['shops 50%', /50%” is not the name/], ['old someone-else/shop', /Only repositories of/], ['someone-else/shop', /Only repositories of bilalbaddah23/]]) assert.match((await admin.add(repo)).error, text);
   assert.match((await admin.add('not-there')).error, /no public repository called not-there/);
   assert.match((await admin.add('empty')).error, /No shops found/);
   const first = await admin.add('https://github.com/bilalbaddah23/webbloom-shops-01');
   assert.deepEqual(first.added, ['rose']);
   assert.equal(first.problems.length, 2, first.problems.join());
-  assert.deepEqual((await admin.add('pages')).added, ['old-style']);
+  const several = await admin.add('not-there, pages\n https://github.com/bilalbaddah23/pages');
+  assert.deepEqual([several.added, several.error, several.problems.length], [['old-style'], null, 1], 'one wrong name does not stop the others');
+  assert.match(several.problems[0], /^not-there: GitHub has no public repository/);
   assert.deepEqual(readdirSync(temp, { recursive: true }).map(String).filter(f => /escaped|web\.config$|run\.exe|\.git/.test(f)), [join('site', 'web.config')], 'only safe files are unpacked');
   const listed = (await admin.get('/shops')).shops, of = slug => listed.find(s => s.slug === slug);
   assert.equal(of('rose').name, rose.name);

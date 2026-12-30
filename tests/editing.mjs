@@ -21,6 +21,20 @@ const repos = {
     'r-HEAD/index.html': 'a list of shops', 'r-HEAD/old-style/index.html': '<!doctype html><title>Old Style</title><script src="data.js"></script>', 'r-HEAD/old-style/images/bag.png': photo,
     'r-HEAD/old-style/data.js': 'const site={"name":"Old Style","sector":"Bags","headline":"Bags for every day","ps":[{"id":"bag","title":"Brown bag","img":"images/bag.png"},{"id":"gone","title":"No photo"},{"id":"x","title":"Bad path","img":"../../rose/shop.json"}]};',
   },
+  // One of the first shops: a program, with a finished copy of itself in "publish"
+  'zaatar-house': Object.fromEntries(['src', 'publish'].flatMap(root => [
+    [`r-HEAD/${root}/Program.cs`, 'secret'], [`r-HEAD/${root}/wwwroot/images/jar.png`, photo], [`r-HEAD/${root}/wwwroot/css/site.css`, ':root{--paper:#ffffff;--gold:#88765f;--dark:#111111}body[data-brand="z"]{--paper:#F1EEE5;--dark:#354440}'],
+    [`r-HEAD/${root}/Content/catalog.json`, JSON.stringify({
+      brand: 'Zaatar House', contactMode: 'whatsapp', phone: '9613111222', displayPhone: '+961 3 111 222', instagram: 'https://www.facebook.com/zaatarhouse/', hours: '10 AM – 7 PM; confirm current visiting hours with the shop',
+      hero: '/images/jar.png', category: 'Herbs', tagline: 'Pass the zaatar', marketplace: 'https://example.com/', about: 'We mix zaatar. Every product is listed on Made by Nature, ready to order.',
+      branches: [{ name: 'Zgharta Main Road, next to the bakery — as listed in the public bio', mapUrl: 'https://maps.app.goo.gl/abc' }],
+      products: [
+        { id: 'a', name: 'Green zaatar', collection: 'Zaatar', description: 'Dried thyme with sesame, shown in a jar. Confirm the price with the shop.', price: 6.5, sizes: ['Confirm with the shop'], images: ['/images/jar.png'] },
+        { id: 'b', name: 'Green zaatar', collection: 'Zaatar', description: 'Green zaatar, from Zaatar House. Order it on Made by Nature.', images: ['/images/jar.png'] },
+        { id: 'c', name: 'No photo', images: ['/images/gone.png'] },
+      ],
+    })],
+  ])),
 };
 const sites = root => [{ name: 'bilalbaddah.com', path: join(root, 'elsewhere'), host: 'bilalbaddah.com' }, { name: 'treasure' }, { name: 'old-rose', host: 'taken.example' }];
 
@@ -37,7 +51,8 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   const shown = async (slug, headers) => JSON.parse((await text(slug ? `/${slug}/` : '/', headers)).match(/id="data">([\s\S]*?)<\/script>/)[1]);
   const listed = async slug => (await owner.get('/shops')).shops.find(s => s.slug === slug);
   const edit = (slug, who = owner) => who.get('/site/' + slug), manage = (slug, body, what = '') => owner.post(`/manage/${slug}${what}`, body);
-  const file = async slug => JSON.parse(readFileSync(join(temp, 'shops', readdirSync(join(temp, 'shops')).filter(f => f.startsWith(slug + '.')).sort().at(-1), 'shop.json'), 'utf8'));
+  const folderOf = slug => join(temp, 'shops', readdirSync(join(temp, 'shops')).filter(f => f.startsWith(slug + '.')).sort().at(-1));
+  const file = async slug => JSON.parse(readFileSync(join(folderOf(slug), 'shop.json'), 'utf8'));
   const status = async (path, who = owner) => (await who.go('/admin/api' + path)).status;
   // Opens the website in the editor, changes something and saves it.
   async function save(slug, change, who = owner) {
@@ -134,9 +149,21 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   assert.deepEqual([card.orders, card.waiting], [2, 1]);
   await works(owner.post('/site/rose/orders', { code: 'TEST1', delete: true }), 'delete an order');
   assert.deepEqual((await owner.get('/site/rose/orders')).map(o => [o.code, o.done]), [['AB12', true]]);
-  let accepted = 3;
+  // Two products with the same very long name: short addresses that stay the same, and orders that arrive
+  const long = 'Oversized double-breasted wool blend winter coat with belt and very warm lining, model 2027';
+  await works(save('lily', s => s.products.push(...[1, 2].map(n => ({ name: long, price: n, photos: s.products[0].photos })))), 'long names');
+  const ids = async () => Object.fromEntries((await shown('lily')).products.map(p => [p.id, p.price])), were = await ids(), [one, two] = Object.keys(were).slice(-2);
+  assert.ok(one.length <= 60 && two === one + '-2', two);
+  await works(save('lily', s => s.products.reverse()), 'another order');
+  assert.deepEqual(await ids(), were);
+  assert.equal((await owner.go('/lily/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: 'LONG', items: [{ id: two, n: 1 }] }) })).status, 204);
+  await works(save('lily', s => { s.products = s.products.filter(p => p.name !== long).reverse(); }), 'without them');
+
+  let accepted = 4;
   while ((await order({ code: 'N' + (1000 + accepted) })).status === 204) accepted++;
   assert.equal(accepted, 12, 'one person can send twelve orders in ten minutes');
+  const received = (await owner.get('/site/rose/orders')).length;
+  assert.equal(received, 9);
 
   // ---- A new website by hand ----
   for (const [body, reason] of [[{ slug: 'nour' }, /Write the name/], [{ name: 'Nour', slug: 'No ur' }, /small letters/], [{ name: 'Nour', slug: 'admin' }, /small letters/], [{ name: 'Nour', slug: '../x' }, /small letters/], [{ name: 'Nour', slug: 'rose' }, /already a website/]]) await refuses(owner.post('/new', body), reason);
@@ -157,6 +184,18 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   assert.match(await text('/old-style/'), /<title>Old Style<\/title><script src="data\.js">/);
   await works(manage('old-style', {}, '/swap'), 'and to the new ones');
   assert.equal((await shown('old-style')).products.length, 1);
+
+  // ---- The first shops were programs. Adding one makes an editable shop of it ----
+  assert.deepEqual((await owner.add('zaatar-house')).added, ['zaatar-house']);
+  const { products: jars, ...house } = JSON.parse(readFileSync(join(folderOf('zaatar-house'), 'shop.json'), 'utf8'));
+  assert.deepEqual(house, {
+    name: 'Zaatar House', look: 'soft', colors: { main: '#354440', background: '#f1eee5' }, hero: 'photos/green-zaatar.png', sells: 'Herbs', tagline: 'Pass the zaatar', about: 'We mix zaatar.', city: 'Zgharta',
+    address: 'Zgharta Main Road, next to the bakery', map: 'https://maps.app.goo.gl/abc', hours: '10 AM – 7 PM', facebook: 'https://www.facebook.com/zaatarhouse/', whatsapp: '9613111222', phone: '+961 3 111 222',
+  });
+  assert.deepEqual(jars.map(p => [p.id, p.type, p.price, p.text, p.photos]), [['green-zaatar', 'Zaatar', 6.5, 'Dried thyme with sesame.', ['photos/green-zaatar.png']], ['green-zaatar-2', 'Zaatar', undefined, undefined, ['photos/green-zaatar.png']]]);
+  assert.deepEqual(readdirSync(folderOf('zaatar-house')).sort(), ['photos', 'shop.json'], 'nothing is left of the program');
+  assert.equal((await edit('zaatar-house')).kind, 'data');
+  assert.deepEqual((await owner.add('zaatar-house')).updated, ['zaatar-house']);
 
   // ---- Updating from GitHub never throws away what was edited here ----
   await works(save('lily', s => s.name = 'Lily edited'), 'edit lily');
@@ -216,7 +255,7 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   await works(save('rose', s => s.hours = 'Every day 10 to 8', client), 'the client saves');
   await works(send(photo, 'rose', client), 'the client adds a photo');
   assert.equal((await shown('rose')).hours, 'Every day 10 to 8');
-  assert.equal((await client.get('/site/rose/orders')).length, 10);
+  assert.equal((await client.get('/site/rose/orders')).length, received);
 
   // ... and nothing else
   for (const path of ['/shops', '/import', '/old', '/certificate', '/manage/rose/domain', '/manage/rose/copy', '/site/lily', '/site/lily/versions', '/site/lily/orders', '/site/lily/colours']) assert.equal(await status(path, client), 403, path);
@@ -237,7 +276,7 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   // ---- The client's own domain ----
   const domain = (slug, body) => manage(slug, body, '/domain'), look = async (slug, check = '') => owner.get(`/manage/${slug}/domain${check}`);
   await refuses(domain('lily', { domain: 'lily.example' }), /real website first/);
-  for (const bad of ['rose', '', 'shop.bilalbaddah.com', 'bilalbaddah.com', 'rose boutique.com', '-rose.com', 'rose.com;del', '103.215.75.161']) await refuses(domain('rose', { domain: bad }), /Write the domain like this/);
+  for (const bad of ['rose', '', 'shop.bilalbaddah.com', 'bilalbaddah.com', 'rose boutique.com', '-rose.com', 'rose.com;del', '203.0.113.10']) await refuses(domain('rose', { domain: bad }), /Write the domain like this/);
   await refuses(domain('rose', { connect: true }), /Write the domain first/);
   let seen = await works(domain('rose', { domain: 'https://www.Rose.example/shop?x=1' }), 'domain');
   assert.deepEqual([seen.domain, seen.address, seen.helper, seen.connected, seen.records.map(r => [r.name, r.ok])], ['rose.example', address, 'ok', false, [['@', false], ['www', false]]]);
@@ -261,7 +300,7 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   await helper();
   seen = await look('rose');
   assert.deepEqual([seen.connected, seen.www, seen.problem], [true, true, null]);
-  assert.match(old.commands(), /wacs --source iis --siteid 1 --host rose\.example,www\.rose\.example --installation iis --emailaddress test@example\.org --accepttos\n/);
+  assert.match(old.commands(), /wacs --source iis --siteid 1 --host rose\.example,www\.rose\.example --id webbloom-rose\.example --installation iis --emailaddress test@example\.org --accepttos\n/);
   assert.match(old.read(old.config), /\*:443:www\.rose\.example/);
 
   // The website at the top of its own domain
@@ -319,7 +358,7 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   assert.doesNotMatch(server.log, /fail:|crit:|Unhandled/, server.log);
   server = await start();
   card = await listed('rose');
-  assert.deepEqual([card.real, card.domain, card.orders, (await shown('', at)).notice, (await owner.get('/site/rose/versions')).length > 5], [true, 'rose.example', 10, 'Open on Sunday', true]);
+  assert.deepEqual([card.real, card.domain, card.orders, (await shown('', at)).notice, (await owner.get('/site/rose/versions')).length > 5], [true, 'rose.example', received, 'Open on Sunday', true]);
 
   // The domain goes away again, and everything that belongs to it
   await works(domain('rose', { remove: true }), 'remove the domain');
