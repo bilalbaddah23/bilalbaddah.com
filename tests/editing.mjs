@@ -114,6 +114,13 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   assert.deepEqual((await shown('rose')).products[0].photos.map(p => p.src), [added.src, 'photos/1.png']);
   assert.equal((await open('/rose/' + added.src)).headers.get('content-type'), 'image/png');
 
+  // A big photo that is only a copy of a product photo is the same photo, so the first page doesn't show it twice
+  const [same, another] = [await works(send(photo, 'lily'), 'copy'), await works(send(png(1200, 900), 'lily'), 'other')];
+  for (const [hero, src] of [[same, 'photos/1.png'], [another, another.src]]) {
+    await works(save('lily', s => { s.hero = hero; }), 'big photo');
+    assert.equal((await shown('lily')).hero.src, src);
+  }
+
   // ---- Earlier versions ----
   const versions = await owner.get('/site/rose/versions');
   assert.equal(versions.length, 2);

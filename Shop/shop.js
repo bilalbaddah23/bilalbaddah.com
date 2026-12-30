@@ -4,7 +4,7 @@
 'use strict';
 const html = document.documentElement;
 const { base, version } = html.dataset, real = 'real' in html.dataset, editing = 'edit' in html.dataset;
-let D, look, byId, types, hasArabic, heroPhoto, top, hay;
+let D, look, byId, types, hasArabic, heroPhoto, star, top, hay;
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), wide = matchMedia('(min-width: 900px)');
 const $ = (selector, from = document) => from.querySelector(selector);
 
@@ -58,6 +58,7 @@ function load(data) {
   byId = new Map(data.products.map(p => [p.id, p]));
   hasArabic = D.products.filter(p => p.name_ar).length > D.products.length / 2;
   heroPhoto = D.hero ?? D.products[0]?.photos[0];
+  star = D.hero && D.products.find(p => p.photos.some(f => f.src === D.hero.src));   // the product on the big photo
   // The bold look opens with a few products; the list below it goes on after those.
   top = D.products.length >= 8 ? 4 : D.products.length >= 6 ? 3 : Math.min(3, D.products.length);
   types = [...new Set(D.products.map(p => p.type).filter(Boolean))].map(type => {
@@ -318,8 +319,7 @@ const sells = () => [own(D, 'sells'), own(D, 'city')].filter(Boolean).join(lang 
 const heroes = {
   // The name fills the width of the page, above photos that open when you point at them.
   bold() {
-    const first = D.products.slice(0, top);
-    const tiles = [...(D.hero && !first.some(p => p.photos.some(f => f.src === D.hero.src)) ? [{ f: D.hero }] : []), ...first.map(p => ({ f: p.photos[0], p }))];
+    const tiles = [...(D.hero ? [{ f: D.hero, p: star }] : []), ...D.products.slice(0, top).filter(p => p !== star).map(p => ({ f: p.photos[0], p }))];
     return h`<section class="hero"><h1 class="fit" aria-label="${own(D, 'name')}" ${at('name')}>${lines(own(D, 'name')).map(x => h`<span aria-hidden="true">${x}</span>`)}</h1>
       <div class="hero-line"><p ${at('tagline')}>${own(D, 'tagline') || sells()}</p>${D.products.length ? h`<a class="btn on" href="${base}shop">${t('shop')}${icon('arrow', 'turn')}</a>` : ''}</div>
       ${tiles.length ? h`<div class="rail">${tiles.map((x, i) => h`<a class="tile" href="${x.p ? link(x.p) : base + 'shop'}">${photo(x.f, { alt: x.p ? nameOf(x.p) : '', first: i < 2 })}${x.p ? h`<span class="label"><span>${nameOf(x.p)}</span>${price(x.p)}</span>` : ''}</a>`)}</div>` : ''}</section>`;
@@ -357,7 +357,7 @@ function fit() {
 
 const typeRow = () => types.length < 2 ? '' : h`<section class="types" aria-label="${t('types')}"><h2>${t('types')}</h2><ul>${types.slice(0, 8).map(x => h`<li><a href="${typeLink(x.type)}">${photo(typePhoto(x))}<span ${word(own(x, 'type'))}>${own(x, 'type')}</span><small>${count(x.list.length)}</small></a></li>`)}</ul></section>`;
 function home() {
-  const start = look === 'bold' && D.products.length >= 6 ? top : 0, list = D.products.slice(start, start + 8), facts_ = facts();
+  const start = look === 'bold' && D.products.length >= 6 ? top : 0, list = D.products.slice(start).filter(p => !start || p !== star).slice(0, 8), facts_ = facts();
   const about = own(D, 'about');
   const infos = visits(), links = contactLinks();
   return h`${heroes[look]()}

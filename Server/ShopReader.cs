@@ -196,6 +196,9 @@ static class ShopReader
         var instagram = Handle(Text(s, "instagram", 200));
         var (main, background) = (Colours.Clean(Text(colours, "main", 20)), Colours.Clean(Text(colours, "background", 20)));
         var hero = Find(Source(s, "hero"));
+        // Often the big photo is a copy of a product photo. As one and the same photo it isn't shown twice.
+        var shown = products.SelectMany(p => p.Photos).ToList();
+        if (hero is not null && !shown.Contains(hero)) hero = shown.Find(f => (f.W, f.H) == (hero.W, hero.H) && SameFile(Path.Combine(folder, f.Src), Path.Combine(folder, hero.Src))) ?? hero;
         var logo = Find(Source(s, "logo"));
 
         if (whatsapp is null && instagram is null) notes.Add("No WhatsApp and no Instagram, so customers can't order.");
@@ -281,6 +284,8 @@ static class ShopReader
         }
         return value is > 0 and < 10_000_000_000 || zero && value == 0 ? Math.Round(value.Value, 2) / 1.00m : null;
     }
+
+    static bool SameFile(string a, string b) => new FileInfo(a).Length == new FileInfo(b).Length && File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
 
     // The last part of a product's web address. At most 60 characters and a number, so a long name doesn't give a
     // long link, and it stays the same when the shop is saved and read again. IIS never opens an address with /bin.
