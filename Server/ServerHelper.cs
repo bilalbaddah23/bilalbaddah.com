@@ -5,9 +5,11 @@ using System.Xml.Linq;
 
 // "dotnet Portfolio.dll --server-helper helper.json"
 //
-// The website itself may not touch other websites on the server. This helper may: a scheduled task runs it every
-// minute as SYSTEM, from a folder only administrators can change. It writes the list of old websites for the
-// dashboard, reads the names the dashboard asks to delete, checks them again against its own list, and deletes them.
+// The website itself may not change IIS or touch other websites on the server. This helper may: a scheduled task runs
+// it every minute as SYSTEM, from a folder only administrators can change. It writes the list of old websites for the
+// dashboard, reads what the dashboard asks for, checks everything again itself, and then does it:
+//   Names                  old websites to delete
+//   Connect / Disconnect   a client's own domain for one of the shops: IIS host names and a free certificate
 sealed class HelperSettings
 {
     public required string Exchange { get; init; }        // folder shared with the website
@@ -18,6 +20,19 @@ sealed class HelperSettings
     public string AppCmd { get; init; } = Path.Combine(Environment.SystemDirectory, "inetsrv", "appcmd.exe");
     public string Netsh { get; init; } = Path.Combine(Environment.SystemDirectory, "netsh.exe");
     public string Renewals { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "simple-acme");
+    // For own domains. Without these the dashboard says that the install script has to run again.
+    public string? Site { get; init; }                    // the IIS website that shows the shops
+    public string? Address { get; init; }                 // the IP address of this server
+    public string? Email { get; init; }                   // for Let's Encrypt
+    public string Wacs { get; init; } = @"C:\Tools\simple-acme\app\wacs.exe";
+}
+
+// What the dashboard asks for (requests/*.json).
+sealed class ServerRequest
+{
+    public string[]? Names { get; init; }
+    public string? Connect { get; init; }
+    public string? Disconnect { get; init; }
 }
 
 // What the helper tells the dashboard (status/state.json).
@@ -27,7 +42,11 @@ sealed class ServerState
     public sealed record Extra(string Name, string What, long Size);
     public sealed record Work(int Done, int Total, string Now);
     public sealed record Result(string Name, bool Ok, string Text, DateTime At);
+    public sealed record Domain(string Name, bool Ok, bool Www, string? Problem, DateTime At);
     public DateTime Checked { get; set; }
+    public string? Address { get; set; }                  // filled in when own domains can be connected
+    public List<Domain> Domains { get; set; } = [];
+    public string? Connecting { get; set; }
     public List<Site> Sites { get; set; } = [];
     public List<Extra> Extras { get; set; } = [];
     public Work? Busy { get; set; }
@@ -49,7 +68,6 @@ static class ServerHelper
     sealed class Worker(HelperSettings settings, string logFile)
     {
         sealed record IisSite(string Name, string[] Hosts, string[] Secure, string[] Pools, string[] Paths, string? Id);
-        sealed record Request(string[]? Names);
 
         readonly string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.Sites));
         readonly string stateFile = Path.Combine(settings.Exchange, "status", "state.json");
@@ -61,16 +79,19 @@ static class ServerHelper
             try { state = JsonSerializer.Deserialize<ServerState>(File.ReadAllText(stateFile), Files.Json) ?? new(); }
             catch (Exception e) when (e is IOException or JsonException) { }
             var waiting = Waiting();
-            if (waiting.Length == 0 && state.Busy is null && DateTime.UtcNow - state.Checked < TimeSpan.FromMinutes(10))
+            var address = settings.Site is null || settings.Email is null ? null : settings.Address;
+            if (waiting.Length == 0 && state.Busy is null && state.Connecting is null && state.Address == address && DateTime.UtcNow - state.Checked < TimeSpan.FromMinutes(10))
             {
                 File.SetLastWriteTimeUtc(stateFile, DateTime.UtcNow);   // still alive, nothing to do
                 return;
             }
-            state.Busy = null;
+            (state.Busy, state.Connecting, state.Address) = (null, null, address);
             Look();
             for (; waiting.Length > 0; waiting = Waiting())
             {
-                var names = waiting.SelectMany(Take).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var wanted = waiting.Select(Take).ToList();
+                foreach (var r in wanted) if ((r.Connect ?? r.Disconnect) is not null) OwnDomain(r);
+                var names = wanted.SelectMany(r => (r.Names ?? []).Where(n => !string.IsNullOrWhiteSpace(n) && n.Length < 300).Take(500)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 for (var i = 0; i < names.Count; i++)
                 {
                     state.Busy = new(i, names.Count, names[i]);
@@ -90,15 +111,10 @@ static class ServerHelper
 
         string[] Waiting() => Directory.Exists(requests) ? Directory.GetFiles(requests, "*.json") : [];
 
-        static string[] Take(string file)
+        static ServerRequest Take(string file)
         {
-            try
-            {
-                var small = new FileInfo(file).Length < 100_000;
-                var names = small ? JsonSerializer.Deserialize<Request>(File.ReadAllText(file), Files.Json)?.Names : null;
-                return [.. (names ?? []).Where(n => !string.IsNullOrWhiteSpace(n) && n.Length < 300).Take(500)];
-            }
-            catch (Exception e) when (e is IOException or JsonException) { return []; }
+            try { return new FileInfo(file).Length < 100_000 ? JsonSerializer.Deserialize<ServerRequest>(File.ReadAllText(file), Files.Json) ?? new() : new(); }
+            catch (Exception e) when (e is IOException or JsonException) { return new(); }
             finally { File.Delete(file); }
         }
 
@@ -151,6 +167,7 @@ static class ServerHelper
             var loose = Directory.Exists(root) ? Directory.GetDirectories(root).Where(d => !used.Contains(Path.GetFileName(d)) && !Protected([Path.GetFileName(d)])) : [];
             state.Extras = [.. settings.Extras.Where(Directory.Exists).Select(e => new ServerState.Extra(e, "Old folder", Size(e))),
                 .. loose.Select(d => new ServerState.Extra(d, "Folder without a website", Size(d)))];
+            LookAtDomains(sites);
             state.Checked = DateTime.UtcNow;
             Files.WriteJson(stateFile, state);
         }
@@ -193,6 +210,73 @@ static class ServerHelper
             StopRenewals(site);
             if (others.Any(o => o.Paths.Any(p => folder.Equals(FolderOf(p), StringComparison.OrdinalIgnoreCase)))) return "The website is deleted. Its files stay, because another website uses the same folder.";
             return DeleteFolder(Path.Combine(root, folder));
+        }
+
+        // ---- Own domains ----
+        IisSite? Shops(List<IisSite> sites) => sites.Find(s => s.Name.Equals(settings.Site, StringComparison.OrdinalIgnoreCase));
+
+        // What IIS says decides whether a domain works. The last problem is kept until it does.
+        void LookAtDomains(List<IisSite> sites)
+        {
+            if (Shops(sites) is not { } site) return;
+            var names = state.Domains.Select(d => d.Name).Concat(site.Hosts.Where(h => !h.StartsWith("www.") && !Protected([h]) && OwnDomains.Valid(h))).Distinct().ToList();
+            state.Domains = [.. names.Select(n =>
+            {
+                var before = state.Domains.Find(d => d.Name == n);
+                var ok = site.Secure.Contains(n);
+                return new ServerState.Domain(n, ok, site.Secure.Contains("www." + n), ok ? null : before?.Problem, before?.At ?? DateTime.UtcNow);
+            }).Where(d => d.Ok || d.Problem is not null || site.Hosts.Contains(d.Name))];
+        }
+
+        void OwnDomain(ServerRequest request)
+        {
+            var name = (request.Connect ?? request.Disconnect)!.ToLowerInvariant();
+            state.Connecting = name;
+            Files.WriteJson(stateFile, state);
+            string? problem;
+            try { problem = request.Connect is not null ? Connect(name) : Disconnect(name); }
+            catch (Exception e) { problem = e.Message; }
+            Log($"{(request.Connect is not null ? "connect" : "disconnect")} {name}: {problem ?? "done"}");
+            state.Connecting = null;
+            state.Domains.RemoveAll(d => d.Name == name);
+            if (problem is not null && OwnDomains.Valid(name)) state.Domains.Add(new(name, false, false, problem, DateTime.UtcNow));
+            Look();
+        }
+
+        string? Connect(string domain)
+        {
+            if (settings.Site is null || settings.Address is null || settings.Email is null) return "Run the install script on the server again.";
+            if (!OwnDomains.Valid(domain) || domain.StartsWith("www.") || Protected([domain])) return "This domain can't be used.";
+            var sites = Iis();
+            if (Shops(sites) is not { Id: { } id } site) return $"IIS has no website called {settings.Site}.";
+            string[] both = [domain, "www." + domain];
+            if (sites.Find(s => s != site && s.Hosts.Any(both.Contains)) is { } other) return $"The old website {other.Name} on this server still uses this domain. Delete it on the page Old websites first.";
+            // Let's Encrypt only gives a certificate for names that point here, and stops answering after a few failures.
+            var ready = both.Where(h => OwnDomains.Addresses(h).Result.Contains(settings.Address)).ToArray();
+            if (!ready.Contains(domain)) return $"{domain} doesn't point to this server yet.";
+            foreach (var host in ready.Where(h => !site.Hosts.Contains(h)))
+                Command(settings.AppCmd, "set", "site", "/site.name:" + site.Name, $"/+bindings.[protocol='http',bindingInformation='*:80:{host}']");
+            if (Shops(Iis())?.Hosts.Contains(domain) != true) return "IIS did not accept the domain.";
+            if (ready.All(site.Secure.Contains)) return null;
+            var answer = Command(settings.Wacs, "--source", "iis", "--siteid", id, "--host", string.Join(',', ready), "--installation", "iis", "--emailaddress", settings.Email, "--accepttos");
+            Log(answer);
+            return Shops(Iis())?.Secure.Contains(domain) == true ? null : "The free certificate could not be made. Wait ten minutes and try again. The reason is in the file log.txt in C:\\Tools\\WebBloom-Server.";
+        }
+
+        string? Disconnect(string domain)
+        {
+            if (!OwnDomains.Valid(domain) || Protected([domain])) return "This domain can't be removed.";
+            var sites = Iis();
+            if (Shops(sites) is not { } site) return null;
+            foreach (var host in new[] { domain, "www." + domain })
+            {
+                if (site.Hosts.Contains(host)) Command(settings.AppCmd, "set", "site", "/site.name:" + site.Name, $"/-bindings.[protocol='http',bindingInformation='*:80:{host}']");
+                if (!site.Secure.Contains(host)) continue;
+                Command(settings.AppCmd, "set", "site", "/site.name:" + site.Name, $"/-bindings.[protocol='https',bindingInformation='*:443:{host}']");
+                Command(settings.Netsh, "http", "delete", "sslcert", $"hostnameport={host}:443");
+            }
+            StopRenewals(site with { Hosts = [domain, "www." + domain] });
+            return Shops(Iis())?.Hosts.Contains(domain) == true ? "IIS did not remove the domain. Try again." : null;
         }
 
         // simple-acme keeps one file for every certificate it renews. Without the website the renewal would fail for ever.
@@ -262,7 +346,7 @@ static class ServerHelper
             using var process = Process.Start(info)!;
             var error = process.StandardError.ReadToEndAsync();
             var text = process.StandardOutput.ReadToEnd();
-            if (!process.WaitForExit(120_000)) process.Kill();
+            if (!process.WaitForExit(300_000)) process.Kill();
             return Regex.Replace(text + " " + error.Result, @"\s+", " ").Trim();
         }
 

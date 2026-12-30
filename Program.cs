@@ -1,8 +1,5 @@
-using System.Net.Security;
 using System.Security.Claims;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -10,7 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 
 // Two command-line modes besides the website itself:
 //   --set-admin [username]   creates or resets the dashboard account
-//   --server-helper ...      lists and deletes old IIS websites (a scheduled task on the server, see ServerHelper.cs)
+//   --server-helper ...      does what this website may not do itself in IIS (a scheduled task, see ServerHelper.cs)
 if (args is ["--server-helper", .. var helperArgs]) return ServerHelper.Run(helperArgs);
 var setup = args.Length > 0 && args[0] == "--set-admin";
 var builder = WebApplication.CreateBuilder(setup ? [] : args);
@@ -45,15 +42,17 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     // A password change or reset gives the account a new stamp, which signs out every older session.
     o.Events.OnValidatePrincipal = async c =>
     {
-        var account = admins.Load();
-        if (account is null || !account.Matches(c.Principal?.Identity?.Name) || c.Principal?.FindFirstValue("stamp") != account.Stamp)
+        var who = c.Principal!;
+        var account = Access.IsOwner(who) ? admins.Load()
+            : Access.ShopOf(who) is { } slug ? c.HttpContext.RequestServices.GetRequiredService<ShopCatalog>().Find(slug)?.Login : null;
+        if (account is null || !account.Matches(who.Identity?.Name) || who.FindFirstValue("stamp") != account.Stamp)
         {
             c.RejectPrincipal();
             await c.HttpContext.SignOutAsync();
         }
     };
 });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(o => o.AddPolicy(Access.Owner, p => p.RequireClaim("role", Access.Owner)));
 builder.Services.AddAntiforgery(o =>
 {
     o.HeaderName = "X-CSRF-TOKEN";
@@ -63,42 +62,26 @@ builder.Services.AddAntiforgery(o =>
     o.Cookie.SameSite = SameSiteMode.Strict;
     o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
 });
-builder.Services.AddRateLimiter(o =>
-{
-    // Five sign-in attempts (and separately five password changes) per address every 15 minutes.
-    foreach (var policy in new[] { "login", "password" })
-        o.AddPolicy(policy, c => RateLimitPartition.GetFixedWindowLimiter(c.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15), QueueLimit = 0 }));
-    o.OnRejected = async (c, _) =>
-    {
-        var ctx = c.HttpContext;
-        ctx.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-        ctx.Response.Headers.RetryAfter = "900";
-        ctx.RequestServices.GetRequiredService<ILogger<Program>>().LogWarning("Admin sign-in rate limit reached for {Address}", ctx.Connection.RemoteIpAddress);
-        if (ctx.Request.Path.StartsWithSegments("/admin/api"))
-            await ctx.Response.WriteAsJsonAsync(new { error = "Too many attempts. Wait 15 minutes and try again." });
-        else
-            await ctx.RequestServices.GetRequiredService<SignInPage>().Show(ctx, "Too many sign-in attempts. Wait 15 minutes and try again.");
-    };
-});
 builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(180));
 builder.Services.AddHttpsRedirection(o => o.RedirectStatusCode = StatusCodes.Status301MovedPermanently);
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
-builder.Services.AddSingleton(sp => new SignInPage(root, admins, sp.GetRequiredService<IAntiforgery>()));
+builder.Services.AddSingleton(sp => new SignInPage(root, admins, sp.GetRequiredService<ShopCatalog>(), sp.GetRequiredService<IAntiforgery>()));
 builder.Services.AddSingleton(sp => new ShopCatalog(dataDir, Folder("Shops:Path", "..", "shops"), sp.GetRequiredService<ILogger<ShopCatalog>>()));
 builder.Services.AddSingleton(new ShopDesign(Path.Combine(root, "Shop"), builder.Environment.IsDevelopment()));
 builder.Services.AddSingleton(sp => new Visits(dataDir, sp.GetRequiredService<ILogger<Visits>>()));
 builder.Services.AddSingleton<ShopSite>();
 builder.Services.AddSingleton<GitHubImport>();
-builder.Services.AddSingleton(new OldSites(Folder("Server:Path", "..", "server")));
+builder.Services.AddSingleton(sp => new Orders(dataDir, sp.GetRequiredService<ILogger<Orders>>()));
+builder.Services.AddSingleton(new ServerLink(Folder("Server:Path", "..", "server")));
+builder.Services.AddSingleton<OldSites>();
+builder.Services.AddSingleton<OwnDomains>();
 
 var app = builder.Build();
 var log = app.Logger;
 var shops = app.Services.GetRequiredService<ShopCatalog>();
 var site = app.Services.GetRequiredService<ShopSite>();
-var import = app.Services.GetRequiredService<GitHubImport>();
-var visits = app.Services.GetRequiredService<Visits>();
-var old = app.Services.GetRequiredService<OldSites>();
+var domains = app.Services.GetRequiredService<OwnDomains>();
+var wrongPasswords = new Attempts(10, TimeSpan.FromMinutes(15));
 admins.OnError = e => log.LogError(e, "Cannot read the dashboard account {Path}", admins.FilePath);
 if (admins.Load() is null) log.LogWarning("No usable dashboard account in {Path} ({Problem})", admins.FilePath, admins.Problem);
 
@@ -108,7 +91,7 @@ IResult Page(string name, int status = 200) =>
 app.Use(async (ctx, next) =>
 {
     var h = ctx.Response.Headers;
-    h.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    h.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
     h.XContentTypeOptions = "nosniff";
     h["Referrer-Policy"] = "strict-origin-when-cross-origin";
     h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
@@ -117,8 +100,8 @@ app.Use(async (ctx, next) =>
     if (admin) h["X-Robots-Tag"] = "noindex, nofollow";
     ctx.Response.OnStarting(() =>
     {
-        // Static files set their own caching headers; everything else is revalidated, and the dashboard is never cached.
-        if (admin) h.CacheControl = "no-store";
+        // Static files set their own caching headers; everything else is revalidated, and the dashboard's data is never kept.
+        if (admin && !Path.HasExtension(ctx.Request.Path)) h.CacheControl = "no-store";
         else if (string.IsNullOrEmpty(h.CacheControl)) h.CacheControl = "no-cache";
         return Task.CompletedTask;
     });
@@ -141,7 +124,7 @@ app.Use(async (ctx, next) =>
     else ctx.Response.StatusCode = 404;
 });
 
-// www.bilalbaddah.com -> bilalbaddah.com
+// www.bilalbaddah.com -> bilalbaddah.com, and the same for the domains of clients
 app.Use(async (ctx, next) =>
 {
     var host = ctx.Request.Host;
@@ -157,8 +140,9 @@ app.Use(async (ctx, next) =>
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
-    // Redirects to HTTPS once the IIS site has an HTTPS binding; plain HTTP keeps working before that.
-    app.UseHttpsRedirection();
+    // Redirects to HTTPS once the IIS site has an HTTPS binding; plain HTTP keeps working before that. A client's new
+    // domain works without HTTPS for the minute until its certificate is there.
+    app.UseWhen(ctx => shops.ByHost(ctx.Request.Host.Host)?.Shop.Domain is not { } domain || domains.Ready(domain), secure => secure.UseHttpsRedirection());
 }
 
 // The shops are open for everyone, so they are served before sign-in is looked at. Their pages are compressed here;
@@ -169,8 +153,10 @@ app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/admin"), branch =>
     branch.Use(async (ctx, next) => { if (!await site.TryServe(ctx)) await next(); });
 });
 
+// A client's website without a sign-in has no dashboard at all.
+app.UseWhen(ctx => shops.ByHost(ctx.Request.Host.Host) is { Shop.Login: null } && !Path.HasExtension(ctx.Request.Path), none => none.Run(ctx => Page("404", 404).ExecuteAsync(ctx)));
+
 app.UseRouting();
-app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -192,10 +178,21 @@ app.MapPost("/admin/login", async (HttpContext ctx, IAntiforgery antiforgery, Si
         await page.Show(ctx, "The sign-in form expired. Please try again.");
         return;
     }
+    if (!wrongPasswords.Take(ctx))
+    {
+        log.LogWarning("Too many failed sign-ins from {Address}", ctx.Connection.RemoteIpAddress);
+        ctx.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        ctx.Response.Headers.RetryAfter = "900";
+        await page.Show(ctx, "Too many wrong passwords. Wait 15 minutes and try again.");
+        return;
+    }
     var form = await ctx.Request.ReadFormAsync();
     var username = form["username"].ToString().Trim();
     var password = form["password"].ToString();
-    var account = admins.Load();
+    // On a client's own domain only that client can sign in. On the main address the owner and every client can.
+    var shop = shops.ByHost(ctx.Request.Host.Host)?.Shop;
+    var account = shop is null ? admins.Load() : shop.Login;
+    if (shop is null && account?.Matches(username) != true && shops.ByLogin(username) is { } client) (shop, account) = (client, client.Login);
     // Always run the password hash so a wrong username takes as long as a wrong password.
     var passwordOk = password.Length <= 256 && (account ?? AdminAccount.Dummy).Verify(password);
     if (account is null || !passwordOk || !account.Matches(username))
@@ -205,11 +202,12 @@ app.MapPost("/admin/login", async (HttpContext ctx, IAntiforgery antiforgery, Si
         await page.Show(ctx, "Incorrect username or password.", username);
         return;
     }
-    await SignIn(ctx, account);
-    log.LogInformation("Dashboard sign-in from {Address}", ctx.Connection.RemoteIpAddress);
+    wrongPasswords.GiveBack(ctx);
+    await SignIn(ctx, account, shop?.Slug, password.Length < 10);
+    log.LogInformation("Dashboard sign-in from {Address} ({Shop})", ctx.Connection.RemoteIpAddress, shop?.Slug ?? "owner");
     ctx.Response.StatusCode = StatusCodes.Status303SeeOther;
     ctx.Response.Headers.Location = SignInPage.SafeNext(form["next"]) ?? "/admin";
-}).RequireRateLimiting("login");
+});
 
 app.MapPost("/admin/logout", async (HttpContext ctx, IAntiforgery antiforgery) =>
 {
@@ -223,116 +221,53 @@ app.MapPost("/admin/logout", async (HttpContext ctx, IAntiforgery antiforgery) =
 });
 
 // ---- Dashboard ----
-app.MapGet("/admin", () => Page("admin")).RequireAuthorization();
+// The owner sees all shops. A client only sees the editor of their own website.
+app.MapGet("/admin", (HttpContext ctx) => Page(Access.IsOwner(ctx.User) ? "admin" : "edit")).RequireAuthorization();
+app.MapGet("/admin/edit/{slug}", (HttpContext ctx, string slug) => Access.MayEdit(ctx.User, slug) ? Page("edit") : Results.Redirect("/admin")).RequireAuthorization();
 
-var api = app.MapGroup("/admin/api").RequireAuthorization();
-api.AddEndpointFilter(async (c, next) =>
+var signedIn = app.MapGroup("/admin/api").RequireAuthorization();
+signedIn.AddEndpointFilter(async (c, next) =>
 {
     var ctx = c.HttpContext;
     if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method))
     {
         var origin = ctx.Request.Headers.Origin.ToString();
         if (origin.Length > 0 && !string.Equals(origin, $"{ctx.Request.Scheme}://{ctx.Request.Host}", StringComparison.OrdinalIgnoreCase))
-            return Problem("Request blocked.", 403);
+            return Api.Problem("Request blocked.", 403);
         try { await ctx.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(ctx); }
-        catch (AntiforgeryValidationException) { return Problem("Your session changed. Refresh the page."); }
+        catch (AntiforgeryValidationException) { return Results.Json(new { error = "Your session changed. Refresh the page.", renew = true }, statusCode: 400); }
     }
     try { return await next(c); }
     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
     {
         log.LogError(e, "Cannot save a change from the dashboard");
-        return Problem("The site can't write its files. Run the install script again to fix the permissions.", 500);
+        return Api.Problem("The site can't write its files. Run the install script again to fix the permissions.", 500);
     }
 });
 
-api.MapGet("/session", (HttpContext ctx, IAntiforgery antiforgery) =>
-    Results.Json(new { user = ctx.User.Identity?.Name, csrf = antiforgery.GetAndStoreTokens(ctx).RequestToken }));
+signedIn.MapGet("/session", (HttpContext ctx, IAntiforgery antiforgery) =>
+    Results.Json(new { user = ctx.User.Identity?.Name, shop = Access.ShopOf(ctx.User), weak = ctx.User.HasClaim(c => c.Type == "weak"), csrf = antiforgery.GetAndStoreTokens(ctx).RequestToken }));
 
-api.MapGet("/shops", () => Results.Json(new
+signedIn.MapPost("/password", async (HttpContext ctx, PasswordChange body) =>
 {
-    message = shops.Message,
-    shops = shops.All().OrderByDescending(s => s.Added).ThenBy(s => s.Slug, StringComparer.Ordinal).Select(s =>
-    {
-        var (total, latest) = visits.For(s.Slug);
-        return new
-        {
-            s.Slug, s.Info.Name, s.Info.Kind, s.Repo, s.Info.Instagram, s.Info.WhatsApp, s.Info.Phone, s.Info.City, s.Info.Photo, s.Info.Products,
-            s.Info.Followers, s.Info.Personal, s.Info.Domain, warnings = s.Info.Notes, s.Status, s.Notes, s.Message, s.Added, s.Updated, s.Sent,
-            version = s.Folder[(s.Folder.LastIndexOf('.') + 1)..], broken = shops.Broken(s.Slug), visits = total, latest,
-        };
-    }),
-}));
-
-api.MapPost("/shops/{slug}", (string slug, ShopChange body) =>
-{
-    if (body.Status is not null && !ShopCatalog.Statuses.Contains(body.Status) || body.Notes?.Length > 4000 || body.Message?.Length > 4000)
-        return Problem("This text is too long.");
-    var found = shops.Change(slug, s =>
-    {
-        if (body.Status is not null && body.Status != s.Status)
-        {
-            if (body.Status == "sent") s.Sent = DateTimeOffset.UtcNow;
-            s.Status = body.Status;
-        }
-        if (body.Notes is not null) s.Notes = body.Notes.Trim() is { Length: > 0 } notes ? notes : null;
-        if (body.Message is not null) s.Message = body.Message.Trim() is { Length: > 0 } message ? message : null;
-    });
-    return found ? Results.Json(new { ok = true }) : Problem("This shop no longer exists. Refresh the page.", 404);
-});
-
-api.MapPost("/delete", (Names body) =>
-{
-    if (body.Slugs is not { Length: > 0 }) return Problem("Choose at least one shop.");
-    var count = shops.Delete(body.Slugs);
-    visits.Forget(body.Slugs);
-    return Results.Json(new { count });
-});
-
-api.MapPost("/message", (Message body) =>
-{
-    if (body.Text?.Length > 4000) return Problem("This text is too long.");
-    shops.SetMessage(string.IsNullOrWhiteSpace(body.Text) ? null : body.Text.Trim());
-    return Results.Json(new { ok = true });
-});
-
-api.MapPost("/import", (Source body) => import.Start(body.Repo, body.Only, body.Restore) is { } problem ? Problem(problem) : Results.Json(import.Current));
-api.MapGet("/import", () => Results.Json(import.Current));
-
-api.MapGet("/old", () => Results.Json(old.Read()));
-api.MapPost("/old/delete", (Names body) => old.Ask(body.Slugs) is { } problem ? Problem(problem) : Results.Json(old.Read()));
-
-// The date this website's own certificate ends, so a renewal that stopped working is noticed in time.
-api.MapGet("/certificate", async (HttpContext ctx) =>
-{
-    if (!ctx.Request.IsHttps) return Results.Json(new { until = (DateTime?)null });
-    try
-    {
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        using var tcp = new System.Net.Sockets.TcpClient();
-        await tcp.ConnectAsync("127.0.0.1", ctx.Request.Host.Port ?? 443, stop.Token);
-        using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-        await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = ctx.Request.Host.Host }, stop.Token);
-        return Results.Json(new { until = (ssl.RemoteCertificate as X509Certificate2)?.NotAfter.ToUniversalTime() });
-    }
-    catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or OperationCanceledException or System.Security.Authentication.AuthenticationException)
-    {
-        return Results.Json(new { until = (DateTime?)null });
-    }
-});
-
-api.MapPost("/password", async (HttpContext ctx, PasswordChange body) =>
-{
-    var account = admins.Load();
-    if (account is null || !account.Verify(body.Current ?? "")) return Problem("Your current password is incorrect.");
+    var shop = Access.ShopOf(ctx.User);
+    var account = shop is null ? admins.Load() : shops.Find(shop)?.Login;
+    if (!wrongPasswords.Take(ctx)) return Api.Problem("Too many wrong passwords. Wait 15 minutes and try again.", 429);
+    if (account is null || !account.Verify(body.Current ?? "")) return Api.Problem("Your current password is incorrect.");
+    wrongPasswords.GiveBack(ctx);
     var next = body.Next ?? "";
-    if (next.Length is < 10 or > 256) return Problem("Use at least 10 characters for the new password.");
-    if (next == body.Current) return Problem("Choose a password you haven't used here.");
+    if (next.Length is < 10 or > 256) return Api.Problem("Use at least 10 characters for the new password.");
+    if (next == body.Current) return Api.Problem("Choose a password you haven't used here.");
     var updated = AdminAccount.Create(account.Username, next);
-    admins.Save(updated);
-    await SignIn(ctx, updated);
+    if (shop is null) admins.Save(updated);
+    else if (shops.SetLogin(shop, updated) is { } problem) return Api.Problem(problem);
+    await SignIn(ctx, updated, shop);
     log.LogInformation("Dashboard password changed by {User}", account.Username);
     return Results.Json(new { ok = true });
-}).RequireRateLimiting("password");
+});
+
+EditorApi.Map(signedIn, app.Services);
+Api.Map(signedIn.MapGroup("").RequireAuthorization(Access.Owner), app.Services, admins);
 
 app.MapStaticAssets();
 app.MapFallback("{*path}", (HttpContext ctx) =>
@@ -341,15 +276,9 @@ app.MapFallback("{*path}", (HttpContext ctx) =>
 app.Run();
 return 0;
 
-static IResult Problem(string text, int status = 400) => Results.Json(new { error = text }, statusCode: status);
-
-static Task SignIn(HttpContext ctx, AdminAccount account) => ctx.SignInAsync(
-    new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, account.Username), new Claim("stamp", account.Stamp)],
-        CookieAuthenticationDefaults.AuthenticationScheme)),
+static Task SignIn(HttpContext ctx, AdminAccount account, string? shop, bool weak = false) => ctx.SignInAsync(
+    new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, account.Username), new Claim("stamp", account.Stamp), shop is null ? new("role", Access.Owner) : new("shop", shop),
+        .. weak ? [new Claim("weak", "1")] : Array.Empty<Claim>()], CookieAuthenticationDefaults.AuthenticationScheme)),
     new AuthenticationProperties { IsPersistent = false });
 
 record PasswordChange(string? Current, string? Next);
-record ShopChange(string? Status, string? Notes, string? Message);
-record Names(string[]? Slugs);
-record Message(string? Text);
-record Source(string? Repo, string? Only, bool Restore);

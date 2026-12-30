@@ -1,11 +1,10 @@
 using System.Collections.Concurrent;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using System.Text.Unicode;
 
 // One shop in the dashboard: where it came from, which folder is live, and how far we are with the client.
+// Repo is empty for a shop that was made in the dashboard.
 sealed class Shop
 {
     public required string Slug { get; init; }
@@ -20,24 +19,32 @@ sealed class Shop
     public DateTimeOffset Added { get; init; }
     public DateTimeOffset Updated { get; set; }
     public DateTimeOffset? Sent { get; set; }
+
+    public bool Real { get; set; }              // a client's real website: no demo notes, and Google may show it
+    public bool Paused { get; set; }
+    public string? Domain { get; set; }         // the client's own domain, without www. Only for a real website
+    public AdminAccount? Login { get; set; }    // the client's own sign-in, only for this shop
+    public int Rev { get; set; }                // goes up with every change of the website
+    public DateTimeOffset? Edited { get; set; } // the last change made in the editor
+    public string? Other { get; set; }          // a second folder with another version of the whole website
+
+    [JsonIgnore] public bool Editable => Info.Kind == "data";
+    [JsonIgnore] public DateTimeOffset Changed => Edited > Updated ? Edited.Value : Updated;
 }
 
-// A shop the way visitors get it.
-sealed record LiveShop(string Slug, string Root, ShopData? Data, string Variables, string Json, string Version);
+// A shop the way visitors get it. Data is empty for a shop with its own ready-made pages.
+sealed record LiveShop(Shop Shop, string Root, ShopData? Data, string Variables, string Json, string Version)
+{
+    public string Slug => Shop.Slug;
+}
 
 // The list of shops (App_Data/shops.json) and the folders they are served from.
-sealed class ShopCatalog
+sealed partial class ShopCatalog
 {
     public static readonly string[] Statuses = ["new", "sent", "replied", "interested", "paid", "no"];
     static readonly Regex slug = new("^[a-z0-9]+(-[a-z0-9]+)*$");
     static readonly HashSet<string> reserved = ["admin", "api", "assets", "app", "bin", "login", "logout", "shop", "shops", "static", "www", "well-known"];
     public static bool GoodName(string name) => name.Length is >= 2 and <= 60 && slug.IsMatch(name) && !reserved.Contains(name);
-
-    // Shop pages carry their data inside the HTML, so everything that could end a script block is escaped.
-    static readonly JsonSerializerOptions page = new(JsonSerializerDefaults.Web)
-    {
-        Encoder = JavaScriptEncoder.Create(UnicodeRanges.All), DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
 
     sealed class Book
     {
@@ -99,13 +106,24 @@ sealed class ShopCatalog
         if (shop.Info.Kind == "pages")
         {
             if (!File.Exists(Path.Combine(root, "index.html"))) throw new FileNotFoundException("index.html is missing", root);
-            return new(shop.Slug, root, null, "", "", version);
+            return new(shop, root, null, "", "", version);
         }
-        var (data, variables, _) = ShopReader.Read(root);
-        return new(shop.Slug, root, data, variables, JsonSerializer.Serialize(data, page), version);
+        return Open(shop, root, ShopReader.Read(root));
+    }
+
+    static LiveShop Open(Shop shop, string root, ShopFile file)
+    {
+        var data = file.Data.Public();
+        return new(shop, root, data, file.Variables, JsonSerializer.Serialize(data, ShopJson.Page), shop.Folder[(shop.Folder.LastIndexOf('.') + 1)..]);
     }
 
     public LiveShop? Live(string name) => live.GetValueOrDefault(name);
+    public LiveShop? ByHost(string host)
+    {
+        if (host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) host = host[4..];
+        foreach (var shop in live.Values) if (shop.Shop.Domain is { } own && own.Equals(host, StringComparison.OrdinalIgnoreCase)) return shop;
+        return null;
+    }
     public bool Broken(string name) => !live.ContainsKey(name);
 
     public string? Message { get { lock (gate) return book.Message; } }
@@ -127,23 +145,26 @@ sealed class ShopCatalog
         }
     }
 
-    // Makes a freshly downloaded folder live. The client's status, notes and message stay as they are.
+    // Makes a new folder live. The client's status, notes and message stay as they are. The folder from before is
+    // kept when it holds changes from the editor, so they can be brought back.
     public bool Put(string name, string repo, string path, string? commit, string folder, ShopInfo info)
     {
-        Shop shop;
         string? old;
+        List<string?> gone = [];
         lock (gate)
         {
             var known = book.Shops.Find(s => s.Slug == name);
             old = known?.Folder;
-            shop = known ?? new Shop { Slug = name, Repo = repo, Folder = folder, Info = info, Added = DateTimeOffset.UtcNow };
+            var shop = known ?? new Shop { Slug = name, Repo = repo, Folder = folder, Info = info, Added = DateTimeOffset.UtcNow };
+            if (known?.Edited is not null) { gone.Add(shop.Other); shop.Other = old; } else gone.Add(old);
             (shop.Repo, shop.Path, shop.Commit, shop.Folder, shop.Info, shop.Updated) = (repo, path, commit, folder, info, DateTimeOffset.UtcNow);
+            (shop.Edited, shop.Rev) = (null, shop.Rev + 1);
             live[name] = Open(shop);
             if (known is null) book.Shops.Add(shop);
             if (book.Deleted.TryGetValue(repo, out var deleted) && deleted.Remove(name) && deleted.Count == 0) book.Deleted.Remove(repo);
             Save();
         }
-        if (old is not null && old != folder) Files.TryDeleteFolder(Path.Combine(Root, old));
+        foreach (var other in gone) if (other is not null && other != folder) Files.TryDeleteFolder(Path.Combine(Root, other));
         return old is null;
     }
 
@@ -152,18 +173,19 @@ sealed class ShopCatalog
         List<Shop> gone;
         lock (gate)
         {
-            gone = book.Shops.FindAll(s => names.Contains(s.Slug));
+            gone = book.Shops.FindAll(s => names.Contains(s.Slug) && !s.Real);
             foreach (var shop in gone)
             {
                 live.TryRemove(shop.Slug, out _);
                 book.Shops.Remove(shop);
+                if (shop.Repo.Length == 0) continue;
                 if (!book.Deleted.TryGetValue(shop.Repo, out var list)) book.Deleted[shop.Repo] = list = [];
                 if (!list.Contains(shop.Slug)) list.Add(shop.Slug);
             }
             Save();
         }
         // A folder that is still being read by a visitor is removed by the next clean-up.
-        foreach (var shop in gone) Files.TryDeleteFolder(Path.Combine(Root, shop.Folder));
+        foreach (var folder in gone.SelectMany(s => new[] { s.Folder, s.Other }).OfType<string>()) Files.TryDeleteFolder(Path.Combine(Root, folder));
         log.LogInformation("Deleted {Count} shops: {Names}", gone.Count, string.Join(", ", gone.Select(s => s.Slug)));
         return gone.Count;
     }
@@ -173,7 +195,7 @@ sealed class ShopCatalog
     {
         if (!Directory.Exists(Root)) return;
         HashSet<string> used;
-        lock (gate) used = [.. book.Shops.Select(s => s.Folder)];
+        lock (gate) used = [.. book.Shops.Select(s => s.Folder), .. book.Shops.Select(s => s.Other).OfType<string>()];
         foreach (var folder in Directory.GetDirectories(Root))
         {
             var name = Path.GetFileName(folder);

@@ -1,8 +1,12 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Text.Unicode;
 
 // What the dashboard shows about a shop.
 sealed record ShopInfo(string Name, string Kind)
@@ -20,16 +24,19 @@ sealed record ShopInfo(string Name, string Kind)
     public List<string> Notes { get; init; } = [];
 }
 
-// What a shop page needs, taken from shop.json. The "research" part never gets in here.
+// A shop as it is written in shop.json. The editor, the preview and the shop page use the same names.
 sealed record Photo(string Src, int W, int H);
+sealed record ShopColors(string? Main, string? Background);
 sealed record Product(string Id, string Name)
 {
     public string? NameAr { get; init; }
     public string? Type { get; init; }
     public string? TypeAr { get; init; }
     public decimal? Price { get; init; }
-    public decimal? Old { get; init; }
-    public bool? Demo { get; init; }
+    public decimal? OldPrice { get; init; }
+    public bool? PriceIsDemo { get; init; }
+    public bool? SoldOut { get; init; }
+    public bool? Hidden { get; init; }
     public string[]? Sizes { get; init; }
     public string[]? Colors { get; init; }
     public string? Text { get; init; }
@@ -42,8 +49,11 @@ sealed record ShopData(string Name, string Look)
     public string? NameAr { get; init; }
     public string? Sells { get; init; }
     public string? SellsAr { get; init; }
-    public string? Logo { get; init; }
+    public ShopColors? Colors { get; init; }
+    public Photo? Logo { get; init; }
     public Photo? Hero { get; init; }
+    public string? Notice { get; init; }
+    public string? NoticeAr { get; init; }
     public string? Tagline { get; init; }
     public string? TaglineAr { get; init; }
     public string? About { get; init; }
@@ -56,16 +66,53 @@ sealed record ShopData(string Name, string Look)
     public string? Hours { get; init; }
     public string? HoursAr { get; init; }
     public string? Instagram { get; init; }
-    public string? WhatsApp { get; init; }
+    public string? Whatsapp { get; init; }
     public string? Phone { get; init; }
+    public string? Facebook { get; init; }
+    public string? Tiktok { get; init; }
     public string? Delivery { get; init; }
     public string? DeliveryAr { get; init; }
+    public decimal? DeliveryFee { get; init; }
+    public decimal? FreeDeliveryFrom { get; init; }
     public string? Payment { get; init; }
     public string? PaymentAr { get; init; }
     public string? Exchange { get; init; }
     public string? ExchangeAr { get; init; }
     public string Currency { get; init; } = "USD";
     public Product[] Products { get; init; } = [];
+
+    // What visitors get: without hidden products and without products that have no photo yet.
+    public ShopData Public() => this with { Colors = null, Products = [.. Products.Where(p => p.Hidden != true && p.Photos.Length > 0)] };
+}
+
+// Everything that is read from a shop folder. "Research" is only for the dashboard and never gets into Data.
+sealed record ShopFile(ShopData Data, string Variables, ShopInfo Info, string? Research);
+
+static class ShopJson
+{
+    sealed class PhotoAsPath : JsonConverter<Photo>
+    {
+        public override Photo Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => throw new NotSupportedException();
+        public override void Write(Utf8JsonWriter writer, Photo value, JsonSerializerOptions options) => writer.WriteStringValue(value.Src);
+    }
+
+    // For web pages: everything that could end a script block is escaped.
+    public static readonly JsonSerializerOptions Page = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, Encoder = JavaScriptEncoder.Create(UnicodeRanges.All), DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+    static readonly JsonSerializerOptions file = new(Page)
+    {
+        WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters = { new PhotoAsPath() },
+    };
+
+    // The text of shop.json, in the same form ChatGPT writes it.
+    public static string Text(ShopData data, string? research)
+    {
+        var shop = JsonSerializer.SerializeToNode(data, file)!.AsObject();
+        if (research is not null) shop["research"] = JsonNode.Parse(research);
+        return shop.ToJsonString(file);
+    }
 }
 
 // Reads a folder with shop.json and photos. It accepts small mistakes (a price written as "45$", sizes in one
@@ -75,19 +122,25 @@ static class ShopReader
     static readonly string[] imageTypes = [".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif"];
     public static bool IsImage(string path) => imageTypes.Contains(Path.GetExtension(path).ToLowerInvariant());
 
-    public static (ShopData Data, string Variables, ShopInfo Info) Read(string folder)
+    public static ShopFile Read(string folder)
     {
-        JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "shop.json")).TrimStart('\uFEFF'),
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "shop.json")).TrimStart('\uFEFF'),
                 new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            return Read(doc.RootElement, folder);
         }
         catch (JsonException e) { throw new InvalidDataException($"shop.json has a mistake on line {(e.LineNumber ?? 0) + 1}."); }
-        using var _ = doc;
-        var s = doc.RootElement;
+    }
+
+    // For both kinds of shops: shop.json with photos, and ready-made pages.
+    public static ShopInfo Info(string folder, string slug) => File.Exists(Path.Combine(folder, "shop.json")) ? Read(folder).Info : ReadPages(folder, slug);
+
+    // Also used for a change from the editor. The photos have to be in the folder already.
+    public static ShopFile Read(JsonElement s, string folder)
+    {
         if (s.ValueKind != JsonValueKind.Object) throw new InvalidDataException("shop.json doesn't contain a shop.");
-        var name = Text(s, "name", 60) ?? throw new InvalidDataException("shop.json has no shop name.");
+        var name = Text(s, "name", 60) ?? throw new InvalidDataException("The shop has no name.");
         var notes = new List<string>();
 
         // Photo names are matched without looking at capitals: "Photos/Dress.JPG" finds "photos/dress.jpg".
@@ -106,7 +159,7 @@ static class ShopReader
 
         var products = new List<Product>();
         List<string> noPhoto = [];
-        int lost = 0, demo = 0;
+        var lost = 0;
         var ids = new HashSet<string>();
         if (s.TryGetProperty("products", out var list) && list.ValueKind == JsonValueKind.Array)
             foreach (var p in list.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Object).Take(400))
@@ -114,21 +167,22 @@ static class ShopReader
                 var title = Text(p, "name", 90) ?? Text(p, "name_ar", 90);
                 if (title is null) continue;
                 var wanted = Texts(p, "photos", 12, 300);
-                if (wanted.Length == 0 && Text(p, "photo", 300) is { } single) wanted = [single];
+                if (wanted.Length == 0 && Source(p, "photo") is { } single) wanted = [single];
                 var photos = wanted.Select(Find).OfType<Photo>().Distinct().ToArray();
                 lost += wanted.Length - photos.Length;
-                if (photos.Length == 0) { noPhoto.Add(title); continue; }
+                var hidden = Flag(p, "hidden");
+                if (photos.Length == 0 && !hidden) noPhoto.Add(title);
                 var id = Slug(Text(p, "id", 60) ?? title);
                 if (id.Length == 0) id = "item";
                 for (var (unique, n) = (id, 2); !ids.Add(id); n++) id = $"{unique}-{n}";
                 var price = Price(p, "price");
                 var old = Price(p, "old_price");
                 var isDemo = price is not null && Flag(p, "price_is_demo");
-                if (isDemo) demo++;
                 products.Add(new(id, title)
                 {
                     NameAr = Text(p, "name_ar", 90), Type = Text(p, "type", 40), TypeAr = Text(p, "type_ar", 40),
-                    Price = price, Old = old > price ? old : null, Demo = isDemo ? true : null,
+                    Price = price, OldPrice = old > price ? old : null, PriceIsDemo = isDemo ? true : null,
+                    SoldOut = Flag(p, "sold_out") ? true : null, Hidden = hidden ? true : null,
                     Sizes = Some(Texts(p, "sizes", 30, 24)), Colors = Some(Texts(p, "colors", 20, 30)),
                     Text = Text(p, "text", 900), TextAr = Text(p, "text_ar", 900),
                     Post = InstagramLink(Text(p, "post", 300)), Photos = photos,
@@ -141,30 +195,35 @@ static class ShopReader
         if (look is not ("bold" or "soft" or "clean")) look = "clean";
         var whatsapp = Phone(Text(s, "whatsapp", 200));
         var instagram = Handle(Text(s, "instagram", 200));
-        var hero = Find(Text(s, "hero", 300));
-        var logo = Find(Text(s, "logo", 300));
+        var (main, background) = (Colours.Clean(Text(colours, "main", 20)), Colours.Clean(Text(colours, "background", 20)));
+        var hero = Find(Source(s, "hero"));
+        var logo = Find(Source(s, "logo"));
 
         if (whatsapp is null && instagram is null) notes.Add("No WhatsApp and no Instagram, so customers can't order.");
         else if (whatsapp is null) notes.Add("No WhatsApp number. Orders go to Instagram.");
-        if (products.Count == 0) notes.Add("No products with photos.");
-        if (noPhoto.Count > 0) notes.Add($"Hidden because the photo is missing: {string.Join(", ", noPhoto.Take(5))}{(noPhoto.Count > 5 ? $" and {noPhoto.Count - 5} more" : "")}.");
+        var seen = products.FindAll(p => p.Hidden is null && p.Photos.Length > 0);
+        var demo = seen.Count(p => p.PriceIsDemo is true);
+        if (seen.Count == 0) notes.Add("No products with photos.");
+        if (noPhoto.Count > 0) notes.Add($"Not shown because the photo is missing: {string.Join(", ", noPhoto.Take(5))}{(noPhoto.Count > 5 ? $" and {noPhoto.Count - 5} more" : "")}.");
         else if (lost > 0) notes.Add(lost == 1 ? "1 photo in the list is missing." : $"{lost} photos in the list are missing.");
-        var small = products.Count(p => p.Photos[0] is { W: > 0 } f && Math.Min(f.W, f.H) < 450);
+        var small = seen.Count(p => p.Photos[0] is { W: > 0 } f && Math.Min(f.W, f.H) < 450);
         if (small > 0) notes.Add(small == 1 ? "1 product photo is small and can look blurry." : $"{small} product photos are small and can look blurry.");
-        var noPrice = products.Count(p => p.Price is null);
+        var noPrice = seen.Count(p => p.Price is null);
         if (noPrice > 0) notes.Add(noPrice == 1 ? "1 product has no price." : $"{noPrice} products have no price.");
-        if (demo > 0) notes.Add($"{demo} of {products.Count} prices are demo prices.");
+        if (demo > 0) notes.Add($"{demo} of {seen.Count} prices are demo prices.");
         var missing = Texts(research, "missing", 12, 80);
         if (missing.Length > 0) notes.Add("Not found: " + string.Join(", ", missing) + ".");
 
         var data = new ShopData(name, look)
         {
             NameAr = Text(s, "name_ar", 60), Sells = Text(s, "sells", 80), SellsAr = Text(s, "sells_ar", 80),
-            Logo = logo?.Src, Hero = hero, Tagline = Text(s, "tagline", 160), TaglineAr = Text(s, "tagline_ar", 160),
+            Colors = main is null && background is null ? null : new(main, background), Logo = logo, Hero = hero,
+            Notice = Text(s, "notice", 160), NoticeAr = Text(s, "notice_ar", 160), Tagline = Text(s, "tagline", 160), TaglineAr = Text(s, "tagline_ar", 160),
             About = Text(s, "about", 1200), AboutAr = Text(s, "about_ar", 1200), City = Text(s, "city", 60), CityAr = Text(s, "city_ar", 60),
             Address = Text(s, "address", 200), AddressAr = Text(s, "address_ar", 200), Map = SafeLink(Text(s, "map", 600)),
             Hours = Text(s, "hours", 200), HoursAr = Text(s, "hours_ar", 200),
-            Instagram = instagram, WhatsApp = whatsapp, Phone = Text(s, "phone", 40),
+            Instagram = instagram, Whatsapp = whatsapp, Phone = Text(s, "phone", 40), Facebook = Facebook(Text(s, "facebook", 300)), Tiktok = Tiktok(Text(s, "tiktok", 200)),
+            DeliveryFee = Price(s, "delivery_fee", true), FreeDeliveryFrom = Price(s, "free_delivery_from"),
             Delivery = Text(s, "delivery", 300), DeliveryAr = Text(s, "delivery_ar", 300), Payment = Text(s, "payment", 300), PaymentAr = Text(s, "payment_ar", 300),
             Exchange = Text(s, "exchange", 300), ExchangeAr = Text(s, "exchange_ar", 300),
             Currency = Regex.Match(Text(s, "currency", 10)?.ToUpperInvariant() ?? "", "^[A-Z]{3}$") is { Success: true } m ? m.Value : "USD",
@@ -173,21 +232,25 @@ static class ShopReader
         var info = new ShopInfo(name, "data")
         {
             Instagram = instagram, WhatsApp = whatsapp, Phone = data.Phone, City = data.City,
-            Photo = (hero ?? products.FirstOrDefault()?.Photos[0])?.Src, Products = products.Count, DemoPrices = demo,
+            Photo = (hero ?? seen.FirstOrDefault()?.Photos[0] ?? logo)?.Src, Products = seen.Count, DemoPrices = demo,
             Followers = Price(research, "followers") is { } f and > 0 and < 1_000_000_000 ? (int)f : null,
             Personal = Text(research, "personal_line", 300), Domain = Domain(Text(research, "domain_idea", 80)), Notes = notes,
         };
-        return (data, Colours.Variables(Colours.Clean(Text(colours, "main", 20)), Colours.Clean(Text(colours, "background", 20)), look), info);
+        return new(data, Colours.Variables(main, background, look), info, research.ValueKind == JsonValueKind.Object ? research.GetRawText() : null);
     }
 
-    static string? Text(JsonElement o, string key, int max)
+    public static string? Text(JsonElement o, string key, int max)
     {
         if (o.ValueKind != JsonValueKind.Object || !o.TryGetProperty(key, out var v)) return null;
         var text = v.ValueKind switch { JsonValueKind.String => v.GetString(), JsonValueKind.Number => v.GetRawText(), _ => null };
         text = Regex.Replace(text ?? "", @"[^\S\n]+", " ").Trim();
         if (text.Length == 0 || text is "…" or "..." or "-" or "null" or "N/A" or "n/a") return null;
-        return text.Length <= max ? text : text[..max].TrimEnd() + "…";
+        if (text.Length <= max) return text;
+        return text[..(char.IsHighSurrogate(text[max - 1]) ? max - 1 : max)].TrimEnd() + "…";
     }
+
+    // A photo is written as "photos/1.jpg" or as { "src": "photos/1.jpg" }.
+    static string? Source(JsonElement o, string key) => o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Object ? Text(v, "src", 300) : Text(o, key, 300);
 
     static string[] Texts(JsonElement o, string key, int most, int max)
     {
@@ -206,7 +269,7 @@ static class ShopReader
     static bool Flag(JsonElement o, string key) => o.TryGetProperty(key, out var v) &&
         (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.String && v.GetString()?.ToLowerInvariant() is "true" or "yes");
 
-    static decimal? Price(JsonElement o, string key)
+    static decimal? Price(JsonElement o, string key, bool zero = false)
     {
         if (o.ValueKind != JsonValueKind.Object || !o.TryGetProperty(key, out var v)) return null;
         decimal? value = null;
@@ -217,7 +280,7 @@ static class ShopReader
             var text = Regex.Replace(m.Value.TrimEnd('.', ','), @"[.,](?=\d{3}(\D|$))", "").Replace(',', '.');
             if (decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out n)) value = n;
         }
-        return value is > 0 and < 10_000_000_000 ? Math.Round(value.Value, 2) / 1.00m : null;
+        return value is > 0 and < 10_000_000_000 || zero && value == 0 ? Math.Round(value.Value, 2) / 1.00m : null;
     }
 
     public static string Slug(string text) => Regex.Replace(Regex.Replace(text.Normalize(NormalizationForm.FormD).ToLowerInvariant(), @"\p{Mn}+|['’]", ""), "[^a-z0-9]+", "-").Trim('-');
@@ -237,6 +300,11 @@ static class ShopReader
         var m = Regex.Match(text ?? "", @"^(?:(?:https?://)?(?:www\.)?(?:instagram\.com|ig\.me/m)/|@)?([A-Za-z0-9._]{1,30})/?(?:\?.*)?$");
         return m.Success && m.Groups[1].Value is not ("p" or "reel" or "explore") ? m.Groups[1].Value : null;
     }
+
+    // Social pages may be written as a name, as @name or as a link.
+    static string? Facebook(string? text) => text is null ? null : Regex.IsMatch(text, @"^@?[A-Za-z0-9.]{3,60}$") && !text.Contains(".com") ? "https://www.facebook.com/" + text.TrimStart('@')
+        : SafeLink(text.Contains("://") ? text : "https://" + text) is { } link && Regex.IsMatch(new Uri(link).Host, @"^((www|m|web)\.)?(facebook\.com|fb\.com|fb\.me)$") ? link : null;
+    static string? Tiktok(string? text) => Regex.Match(text ?? "", @"^(?:(?:https?://)?(?:www\.|m\.)?tiktok\.com/)?@?([A-Za-z0-9._]{2,30})/?(?:\?.*)?$") is { Success: true } m ? m.Groups[1].Value : null;
 
     static string? Domain(string? text) => Regex.Match(text?.ToLowerInvariant() ?? "", @"[a-z0-9-]+(\.[a-z]{2,})+") is { Success: true } m ? m.Value : null;
     static string? SafeLink(string? text) => Uri.TryCreate(text, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.UserInfo.Length == 0 ? u.AbsoluteUri : null;

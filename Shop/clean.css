@@ -49,7 +49,12 @@ h2{font-size:clamp(2.1rem,4.4vw,4.1rem)}
   .hero .hero-text h1{font-size:min(clamp(4rem,8.3vw,9.4rem),50vw/(var(--word)*.54));margin-block:0 .06em;margin-inline-start:calc(-1.05em - 2vw);line-height:.96}
   .hero h1 i{padding-inline:.13em .1em}
   .tagline{font-size:1.4rem}.index{margin-block-start:auto;max-width:460px}
+  [data-page=home] .hero.bare{grid-template-columns:minmax(0,1fr);min-height:min(560px,70svh)}
 }
+/* Without a photo the name starts at the edge of the page. */
+.hero.bare .hero-text{margin-block-start:0;padding:clamp(40px,8vw,90px) var(--pad) 20px}
+.hero.bare .hero-text h1{margin-inline-start:0;margin-block-start:0}
+.hero.bare h1 i{padding-inline:0}
 
 .words{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding-block-start:14px}
 .words .price{text-align:end}

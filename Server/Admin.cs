@@ -60,6 +60,30 @@ sealed class AdminStore(string path)
     public void Save(AdminAccount account) => Files.WriteJson(path, account);
 }
 
+// Wrong passwords per address. An attempt counts before the password is checked, so a thousand at the same moment
+// don't get around the limit, and is given back when the password was right.
+sealed class Attempts(int most, TimeSpan window)
+{
+    readonly Dictionary<string, (int Count, DateTime Since)> all = [];
+    readonly Lock gate = new();
+    static string Who(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "";
+
+    public bool Take(HttpContext ctx)
+    {
+        lock (gate)
+        {
+            var now = DateTime.UtcNow;
+            if (all.Count > 10_000) foreach (var old in all.Where(x => now - x.Value.Since > window).Select(x => x.Key).ToList()) all.Remove(old);
+            var (count, since) = all.GetValueOrDefault(Who(ctx));
+            if (now - since > window) (count, since) = (0, now);
+            if (count >= most) return false;
+            all[Who(ctx)] = (count + 1, since);
+            return true;
+        }
+    }
+    public void GiveBack(HttpContext ctx) { lock (gate) if (all.TryGetValue(Who(ctx), out var x) && x.Count > 0) all[Who(ctx)] = (x.Count - 1, x.Since); }
+}
+
 // "dotnet Portfolio.dll --set-admin [username]" creates or resets the dashboard account.
 static class AdminSetup
 {
@@ -100,7 +124,7 @@ static class AdminSetup
     }
 }
 
-sealed class SignInPage(string root, AdminStore admins, IAntiforgery antiforgery)
+sealed class SignInPage(string root, AdminStore admins, ShopCatalog shops, IAntiforgery antiforgery)
 {
     readonly string template = File.ReadAllText(Path.Combine(root, "Content", "login.html"));
 
@@ -116,7 +140,8 @@ sealed class SignInPage(string root, AdminStore admins, IAntiforgery antiforgery
     {
         string E(string s) => HtmlEncoder.Default.Encode(s);
         var html = template;
-        var account = admins.Load();
+        var client = shops.ByHost(ctx.Request.Host.Host)?.Shop;
+        var account = client is null ? admins.Load() : client.Login;
         if (!Secure(ctx)) message = "For your security, sign-in only works over HTTPS. Open the https:// address of this site.";
         else if (account is null) message = admins.Problem switch
         {
@@ -129,7 +154,7 @@ sealed class SignInPage(string root, AdminStore admins, IAntiforgery antiforgery
         else
             html = html.Replace("{{csrf}}", E(antiforgery.GetAndStoreTokens(ctx).RequestToken ?? "")).Replace("{{username}}", E(username))
                 .Replace("{{next}}", E(SafeNext(ctx.Request.HasFormContentType ? (await ctx.Request.ReadFormAsync())["next"] : ctx.Request.Query["next"]) ?? ""));
-        html = html.Replace("{{notice}}", message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>");
+        html = html.Replace("{{title}}", E("Sign in to " + (client?.Info.Name ?? "WebBloom"))).Replace("{{logo}}", client is null ? "<img src=\"/admin/bb.svg\" alt=\"\" width=\"66\" height=\"36\">\n" : "").Replace("{{notice}}", message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>");
         ctx.Response.ContentType = "text/html; charset=utf-8";
         await ctx.Response.WriteAsync(html);
     }

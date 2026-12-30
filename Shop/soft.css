@@ -32,7 +32,8 @@ h2{font-size:clamp(2rem,3.8vw,3.1rem)}
 .flower,.ball,.arch,.blob{animation:pop .7s cubic-bezier(.3,1.5,.5,1) backwards}
 .ball{animation-delay:.18s}.arch{animation-delay:.28s}.blob{animation-delay:.05s}
 @keyframes pop{from{scale:.6;opacity:0}}
-@media(min-width:900px){[data-page=home] .hero{grid-template-columns:1.05fr 1fr;align-items:center;min-height:min(720px,calc(100svh - 130px))}.hero-text{justify-items:start;text-align:start;gap:26px}.cluster{width:min(100%,600px)}}
+@media(min-width:900px){[data-page=home] .hero{grid-template-columns:1.05fr 1fr;align-items:center;min-height:min(720px,calc(100svh - 130px))}.hero-text{justify-items:start;text-align:start;gap:26px}.cluster{width:min(100%,600px)}
+  [data-page=home] .hero.bare{grid-template-columns:1fr;min-height:min(460px,60svh)}.bare .hero-text{justify-items:center;text-align:center}}
 
 .types h2{position:absolute;opacity:0;pointer-events:none}
 .types{position:relative;padding-block-start:clamp(44px,5vw,70px)}

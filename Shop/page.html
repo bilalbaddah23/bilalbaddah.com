@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" dir="ltr" data-look="{{look}}" data-base="{{base}}" data-version="{{version}}" style="{{vars}}">
+<html lang="en" dir="ltr" data-look="{{look}}" data-base="{{base}}" data-version="{{version}}"{{mode}} style="{{vars}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="robots" content="noindex">
+{{robots}}
 <title>{{title}}</title>
 <meta name="description" content="{{text}}">
 <meta name="theme-color" content="{{bg}}">
@@ -16,11 +16,11 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{{base}}_/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="{{css}}">
-<link rel="stylesheet" href="{{style}}">
-<script src="{{js}}" defer></script>
+<link rel="stylesheet" href="{{style}}" id="look">
+{{edit}}<script src="{{js}}" defer></script>
 </head>
 <body>
 <noscript><p style="padding:2rem">{{name}}. {{text}} {{contact}}</p></noscript>
-<script type="application/json" id="data">{{data}}</script>
+{{facts}}<script type="application/json" id="data">{{data}}</script>
 </body>
 </html>

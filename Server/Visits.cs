@@ -13,6 +13,7 @@ sealed class Visits : IDisposable
     {
         public int Total { get; set; }
         public List<DateTimeOffset> Latest { get; set; } = [];
+        public SortedDictionary<string, int> Days { get; set; } = [];   // "2026-12-31": 12, for the last 60 days
     }
 
     // Link previews and robots. The Instagram and Facebook apps open pages for real people, so those do count.
@@ -58,6 +59,9 @@ sealed class Visits : IDisposable
             tally.Total++;
             tally.Latest.Insert(0, now);
             if (tally.Latest.Count > 40) tally.Latest.RemoveRange(40, tally.Latest.Count - 40);
+            var day = Day(now);
+            tally.Days[day] = tally.Days.GetValueOrDefault(day) + 1;
+            while (tally.Days.Count > 60) tally.Days.Remove(tally.Days.Keys.First());
             changed = true;
         }
     }
@@ -65,6 +69,20 @@ sealed class Visits : IDisposable
     public (int Total, DateTimeOffset[] Latest) For(string slug)
     {
         lock (gate) return tallies.TryGetValue(slug, out var t) ? (t.Total, [.. t.Latest]) : (0, []);
+    }
+
+    // Days as people in Lebanon count them.
+    static readonly TimeZoneInfo beirut = TimeZoneInfo.TryFindSystemTimeZoneById("Asia/Beirut", out var zone) ? zone : TimeZoneInfo.Utc;
+    static string Day(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, beirut).ToString("yyyy-MM-dd");
+
+    public object Recent(string slug)
+    {
+        lock (gate)
+        {
+            var t = tallies.GetValueOrDefault(slug) ?? new();
+            int Since(int days) { var first = Day(DateTimeOffset.UtcNow.AddDays(1 - days)); return t.Days.Where(d => string.CompareOrdinal(d.Key, first) >= 0).Sum(d => d.Value); }
+            return new { today = Since(1), week = Since(7), month = Since(30), t.Total };
+        }
     }
 
     public void Forget(IEnumerable<string> slugs)

@@ -12,12 +12,14 @@ static class Files
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    public static void WriteJson<T>(string path, T value) => Write(path, JsonSerializer.Serialize(value, Json));
+
     // Writes to a temporary file first, so a crash never leaves half a file behind.
-    public static void WriteJson<T>(string path, T value)
+    public static void Write(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(value, Json));
+        File.WriteAllText(temp, text);
         for (var attempt = 1; ; attempt++)
         {
             try { File.Move(temp, path, true); return; }

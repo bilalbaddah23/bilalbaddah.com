@@ -13,6 +13,7 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
         public List<string> Added { get; } = [];
         public List<string> Updated { get; } = [];
         public List<string> Deleted { get; } = [];
+        public List<string> Kept { get; } = [];     // changed in the dashboard, so not replaced
         public List<string> Problems { get; } = [];
     }
 
@@ -24,7 +25,7 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
     public Job? Current { get; private set; }
 
     // Accepts "webbloom-shops-01", "owner/webbloom-shops-01" and the address of the repository.
-    public string? Start(string? source, string? only = null, bool restore = false)
+    public string? Start(string? source, string? only = null, bool restore = false, bool replace = false)
     {
         var m = Regex.Match(source?.Trim() ?? "", @"^(?:(?:https?://)?(?:www\.)?github\.com/)?(?:([A-Za-z0-9-]+)/)?([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:/.*)?$");
         if (!m.Success || m.Groups[2].Value is "." or "..") return "Write the name of a GitHub repository, for example webbloom-shops-01.";
@@ -37,7 +38,7 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
         var job = Current;
         _ = Task.Run(async () =>
         {
-            try { await Run(job, only, restore); }
+            try { await Run(job, only, restore, replace); }
             catch (Exception e)
             {
                 log.LogError(e, "Import of {Repo} failed", job.Repo);
@@ -61,11 +62,10 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return long.MaxValue; }
     }
 
-    async Task Run(Job job, string? only, bool restore)
+    async Task Run(Job job, string? only, bool restore, bool replace)
     {
         Directory.CreateDirectory(catalog.Root);
-        var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-        var zip = Path.Combine(catalog.Root, $"download-{stamp}.zip");
+        var zip = Path.Combine(catalog.Root, $"download-{Guid.NewGuid():N}.zip");
         try
         {
             job.Step = "Downloading from GitHub";
@@ -87,19 +87,19 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             }
             job.Step = "Unpacking";
             using var archive = ZipFile.OpenRead(zip);
-            Unpack(job, archive, stamp, only, restore);
+            Unpack(job, archive, only, restore, replace);
         }
         finally
         {
             try { File.Delete(zip); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        if (job.Added.Count + job.Updated.Count == 0 && job.Problems.Count + job.Deleted.Count == 0)
+        if (job.Added.Count + job.Updated.Count == 0 && job.Problems.Count + job.Deleted.Count + job.Kept.Count == 0)
             job.Error = only is null ? "No shops found. A shop is a folder with shop.json and photos, or with its own index.html." : "This shop is no longer in the repository.";
         job.Step = "Done";
         log.LogInformation("Import of {Repo}: {Added} added, {Updated} updated, {Problems} problems", job.Repo, job.Added.Count, job.Updated.Count, job.Problems.Count);
     }
 
-    void Unpack(Job job, ZipArchive archive, string stamp, string? only, bool restore)
+    void Unpack(Job job, ZipArchive archive, string? only, bool restore, bool replace)
     {
         // GitHub writes the commit into the zip comment and puts everything in one folder.
         var commit = Regex.IsMatch(archive.Comment, "^[0-9a-f]{40}$") ? archive.Comment : null;
@@ -114,21 +114,21 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             if (only is not null && slug != only) continue;
             if (!ShopCatalog.GoodName(slug)) { job.Problems.Add($"{folder}: this folder name can't be used as a web address."); continue; }
             if (!names.Add(slug)) { job.Problems.Add($"{slug}: this folder name is there twice."); continue; }
-            if (catalog.Find(slug) is { } other && other.Repo != job.Repo) { job.Problems.Add($"{slug}: there is already a shop with this name, from {other.Repo}."); continue; }
+            var known = catalog.Find(slug);
+            if (known is not null && known.Repo != job.Repo) { job.Problems.Add($"{slug}: there is already a shop with this name{(known.Repo.Length > 0 ? ", from " + known.Repo : "")}."); continue; }
+            // Work that was done in the editor is only replaced on purpose, and a client's website never is.
+            if (known is { Real: true } || known is { Edited: not null } && !(replace && only == slug)) { job.Kept.Add(slug); continue; }
             if (!restore && only is null && catalog.WasDeleted(job.Repo, slug)) { job.Deleted.Add(slug); continue; }
             job.Step = $"Adding {slug}";
-            var target = $"{slug}.{stamp}";
+            var target = catalog.NewFolder(slug);
             var root = Path.Combine(catalog.Root, target);
             try
             {
-                Files.TryDeleteFolder(root);
-                Directory.CreateDirectory(root);
                 var prefix = path.Length == 0 ? "" : path + "/";
                 long left = MaxShop;
                 foreach (var (entry, name) in files.Where(f => f.Path.StartsWith(prefix, StringComparison.Ordinal)))
                     if (ShopSite.TypeOf(name) is not null) Extract(entry, Path.Combine(root, name[prefix.Length..].Replace('/', Path.DirectorySeparatorChar)), ref left);
-                var info = File.Exists(Path.Combine(root, "shop.json")) ? ShopReader.Read(root).Info : ShopReader.ReadPages(root, slug);
-                (catalog.Put(slug, job.Repo, path, commit, target, info) ? job.Added : job.Updated).Add(slug);
+                (catalog.Put(slug, job.Repo, path, commit, target, ShopReader.Info(root, slug)) ? job.Added : job.Updated).Add(slug);
             }
             catch (InvalidDataException e)
             {

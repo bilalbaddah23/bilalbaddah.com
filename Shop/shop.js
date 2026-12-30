@@ -3,9 +3,8 @@
 (() => {
 'use strict';
 const html = document.documentElement;
-const D = JSON.parse(document.getElementById('data').textContent);
-const base = html.dataset.base, look = html.dataset.look, version = html.dataset.version;
-const byId = new Map(D.products.map(p => [p.id, p]));
+const { base, version } = html.dataset, real = 'real' in html.dataset, editing = 'edit' in html.dataset;
+let D, look, byId, types, hasArabic, heroPhoto, top, hay;
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), wide = matchMedia('(min-width: 900px)');
 const $ = (selector, from = document) => from.querySelector(selector);
 
@@ -31,7 +30,7 @@ const words = {
     upTo: 'Up to {n}', price: 'Price', sale: 'On sale', clear: 'Clear all', show: 'Show {n}', count: '{n} products', count1: '1 product', noMatch: 'No product matches these filters.',
     details: 'Details', like: 'You may also like', share: 'Share', linkCopied: 'Link copied', onInstagram: 'See this product on Instagram', photo: 'Photo {n}', zoom: 'Open photo',
     delivery: 'Delivery', payment: 'Payment', exchange: 'Exchange', hours: 'Opening hours', address: 'Address', phone: 'Phone', map: 'Open the map', contact: 'Contact', about: 'About us', follow: 'Follow us on Instagram', write: 'Write to us',
-    lost: 'This page doesn’t exist', lostText: 'The product may be sold out.', hi: 'Hi {name}! I’d like to order:', hiAsk: 'Hi {name}! I have a question about:', hiEmpty: 'Hi {name}! I have a question.',
+    lost: 'This page doesn’t exist', lostText: 'The product may be sold out.', soldOut: 'Sold out', soon: 'New products are coming soon.', goods: 'Products', free: 'Free', cost: 'Delivery {n}', freeFrom: 'free from {n}', number: 'Order {n}', yourPhone: 'Phone', kept: 'The shop keeps a copy of your order.', hi: 'Hi {name}! I’d like to order:', hiAsk: 'Hi {name}! I have a question about:', hiEmpty: 'Hi {name}! I have a question.',
     credit: 'Demo website made by WebBloom for {name}.', creditPrices: 'Prices marked “demo price” are examples.', by: 'in', selected: 'selected',
   },
   ar: {
@@ -48,15 +47,30 @@ const words = {
     upTo: 'حتى {n}', price: 'السعر', sale: 'عليها خصم', clear: 'مسح الكل', show: 'عرض {n}', count: '{n} منتجات', count1: 'منتج واحد', count2: 'منتجان', countMany: '{n} منتج', noMatch: 'لا يوجد منتج بهذه المواصفات.',
     details: 'التفاصيل', like: 'قد يعجبك أيضاً', share: 'مشاركة', linkCopied: 'تم نسخ الرابط', onInstagram: 'شاهد المنتج على إنستغرام', photo: 'صورة {n}', zoom: 'فتح الصورة',
     delivery: 'التوصيل', payment: 'الدفع', exchange: 'التبديل', hours: 'أوقات العمل', address: 'العنوان', phone: 'الهاتف', map: 'افتح الخريطة', contact: 'تواصل معنا', about: 'من نحن', follow: 'تابعنا على إنستغرام', write: 'راسلنا',
-    lost: 'هذه الصفحة غير موجودة', lostText: 'ربما نفد المنتج.', hi: 'مرحباً {name}! أود أن أطلب:', hiAsk: 'مرحباً {name}! لدي سؤال عن:', hiEmpty: 'مرحباً {name}! لدي سؤال.',
+    lost: 'هذه الصفحة غير موجودة', lostText: 'ربما نفد المنتج.', soldOut: 'نفدت الكمية', soon: 'منتجات جديدة قريباً.', goods: 'المنتجات', free: 'مجاني', cost: 'التوصيل {n}', freeFrom: 'مجاني ابتداءً من {n}', number: 'طلب رقم {n}', yourPhone: 'رقم الهاتف', kept: 'يحتفظ المحل بنسخة من طلبك.', hi: 'مرحباً {name}! أود أن أطلب:', hiAsk: 'مرحباً {name}! لدي سؤال عن:', hiEmpty: 'مرحباً {name}! لدي سؤال.',
     credit: 'موقع تجريبي من WebBloom لـ {name}.', creditPrices: 'الأسعار المكتوب عندها «سعر تجريبي» هي أمثلة.', by: 'في', selected: 'محدد',
   },
 };
-const hasArabic = D.products.filter(p => p.nameAr).length > D.products.length / 2;
+// Everything that follows from the shop's data. The editor in the dashboard calls this again after every change.
+function load(data) {
+  D = { ...data, products: data.products.filter(p => !p.hidden && p.photos.length) };
+  look = D.look;
+  byId = new Map(data.products.map(p => [p.id, p]));
+  hasArabic = D.products.filter(p => p.name_ar).length > D.products.length / 2;
+  heroPhoto = D.hero ?? D.products[0]?.photos[0];
+  // The bold look opens with a few products; the list below it goes on after those.
+  top = D.products.length >= 8 ? 4 : D.products.length >= 6 ? 3 : Math.min(3, D.products.length);
+  types = [...new Set(D.products.map(p => p.type).filter(Boolean))].map(type => {
+    const list = D.products.filter(p => p.type === type);
+    return { type, type_ar: list.find(p => p.type_ar)?.type_ar, list };
+  });
+  hay = null;
+}
+load(JSON.parse(document.getElementById('data').textContent));
 let lang = hasArabic ? store.get('lang', navigator.language?.startsWith('ar') ? 'ar' : 'en') : 'en';
 const t = (key, values) => (words[lang][key] ?? words.en[key]).replace(/\{(\w+)\}/g, (_, k) => values?.[k] ?? '');
 // The shop's own texts: Arabic when it exists, otherwise English.
-const own = (thing, key) => (lang === 'ar' && thing[key + 'Ar']) || thing[key] || '';
+const own = (thing, key) => (lang === 'ar' && thing[key + '_ar']) || thing[key] || '';
 const nameOf = p => own(p, 'name');
 
 // name: [colour, Arabic name]
@@ -85,33 +99,31 @@ const icons = {
   clock: 'M12 20.4a8.4 8.4 0 1 0 0-16.8 8.4 8.4 0 0 0 0 16.8ZM12 7.4V12l3.2 2', phone: 'M8.6 4.2 5.2 5c-.6 7.6 6.2 14.4 13.8 13.8l.8-3.4-4.2-2-1.8 1.8a11 11 0 0 1-5-5l1.8-1.8-2-4.2Z', truck: 'M3.4 6.4h10.8v9.8H3.4zM14.2 9.6h3.6l2.8 3.2v3.4h-6.4M7.4 18.6a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8ZM16.8 18.6a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8Z',
   cash: 'M3.4 7h17.2v10H3.4zM12 14.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2ZM6.2 9.8v4.4M17.8 9.8v4.4', swap: 'M4.4 9.2h14.2M15 5.4l3.8 3.8L15 13M19.6 15.8H5.4M9 12l-3.8 3.8L9 19.6', check: 'M5 12.6l4.6 4.6L19 7.4',
   whatsapp: 'M4 20l1.2-4.2A8.2 8.2 0 1 1 8.300 18.900L4 20ZM9.300 8.200c-.9 1.200-.5 3 1.300 4.900 1.900 1.900 3.800 2.300 5 1.400l.3-1.200-2-1-.9.9c-1-.4-1.800-1.200-2.200-2.200l.9-.9-1-2-1.400.1Z',
+  facebook: 'M12.600 20.400v-7.200h-2.800V9.800h2.800V8.100c0-2.600 1.500-4.300 4.100-4.300h1.900v3.300h-1.300c-1 0-1.400.5-1.400 1.400v1.300h2.700l-.5 3.400h-2.200v7.200Z', tiktok: 'M13.400 3.800v11.500a3.100 3.100 0 1 1-3.100-3.100M13.400 3.800c.3 2.700 2.200 4.500 4.900 4.700',
   instagram: 'M8 3.8h8A4.200 4.200 0 0 1 20.200 8v8a4.200 4.200 0 0 1-4.200 4.200H8A4.200 4.200 0 0 1 3.800 16V8A4.200 4.200 0 0 1 8 3.800ZM12 15.700a3.700 3.700 0 1 0 0-7.400 3.700 3.700 0 0 0 0 7.400ZM16.700 7.300v.01',
 };
 const icon = (name, more = '') => h`<svg class="i ${more}" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name]}"/></svg>`;
+// In the editor: a click on this part opens its field.
+const at = key => editing ? h`data-at="${key}"` : '';
 const file = src => base + src.split('/').map(encodeURIComponent).join('/') + '?v=' + version;
-const photo = (f, { alt = '', cls = '', first = false } = {}) => h`<img src="${file(f.src)}" alt="${alt}" class="${cls}" ${f.w ? h`width="${f.w}" height="${f.h}"` : ''} ${first ? h`fetchpriority="high"` : h`loading="lazy"`} decoding="async">`;
+const photo = (f, { alt = '', cls = '', first = false } = {}) => !f ? h`<i class="no-photo ${cls}"></i>` : h`<img src="${file(f.src)}" alt="${alt}" class="${cls}" ${f.w ? h`width="${f.w}" height="${f.h}"` : ''} ${first ? h`fetchpriority="high"` : h`loading="lazy"`} decoding="async">`;
 const money = n => {
   const text = n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
   return { USD: '$' + text, EUR: '€' + text, LBP: text + ' L.L.' }[D.currency] ?? `${text} ${D.currency}`;
 };
-const off = p => p.old ? Math.round(100 - p.price / p.old * 100) : 0;
+const off = p => p.old_price ? Math.round(100 - p.price / p.old_price * 100) : 0;
 const count = n => t(n === 1 ? 'count1' : lang === 'ar' && n === 2 ? 'count2' : lang === 'ar' && (n < 1 || n % 100 > 10 || n % 100 < 3) ? 'countMany' : 'count', { n });
 // The longest word of a big title, so the title can shrink until that word fits (--word in the CSS).
 const word = text => h`style="--word:${Math.max(...text.split(/[\s-]+/).map(w => w.length))}"`;
 const link = p => `${base}p/${p.id}`;
-const types = [...new Map(D.products.filter(p => p.type).map(p => [p.type, p])).keys()].map(type => {
-  const list = D.products.filter(p => p.type === type);
-  return { type, typeAr: list.find(p => p.typeAr)?.typeAr, list };
-});
 const typeLink = type => `${base}shop?type=${encodeURIComponent(type)}`;
 // Different photos next to each other: a type shows a product that isn't already at the top of the page.
 const typePhoto = x => (x.list.find(p => D.products.indexOf(p) > 3) ?? x.list.find(p => p.photos[0].src !== heroPhoto?.src) ?? x.list[0]).photos[0];
 
 // ---- Saved items and the bag ----
 let saved = store.get('saved', []).filter(id => byId.has(id));
-let bag = store.get('bag', []).filter(x => byId.has(x.id));
+let bag = store.get('bag', []).filter(x => byId.has(x.id) && !byId.get(x.id).sold_out);
 const same = (a, b) => a.id === b.id && (a.size ?? '') === (b.size ?? '') && (a.color ?? '') === (b.color ?? '');
-const heroPhoto = D.hero ?? D.products[0]?.photos[0];
 const inBag = () => bag.reduce((n, x) => n + x.n, 0);
 function keep() {
   store.set('saved', saved);
@@ -129,18 +141,32 @@ function keep() {
 }
 
 // ---- Orders ----
-const place = D.whatsApp ? 'Wa' : 'Ig';
-const chat = text => D.whatsApp ? `https://wa.me/${D.whatsApp}${text ? '?text=' + encodeURIComponent(text) : ''}` : D.instagram ? `https://ig.me/m/${D.instagram}` : '';
+const place = () => D.whatsapp ? 'Wa' : 'Ig';
+const chat = text => D.whatsapp ? `https://wa.me/${D.whatsapp}${text ? '?text=' + encodeURIComponent(text) : ''}` : D.instagram ? `https://ig.me/m/${D.instagram}` : '';
+const worth = items => items.reduce((sum, x) => sum + (byId.get(x.id).price ?? 0) * x.n, 0);
+// What delivery costs for this amount. Undefined when the shop didn't say.
+const fee = sum => D.delivery_fee == null ? undefined : D.free_delivery_from != null && sum >= D.free_delivery_from ? 0 : D.delivery_fee;
+const delivery = () => own(D, 'delivery') || (D.delivery_fee == null ? '' : [t('cost', { n: D.delivery_fee ? money(D.delivery_fee) : t('free') }), D.delivery_fee && D.free_delivery_from != null ? t('freeFrom', { n: money(D.free_delivery_from) }) : ''].filter(Boolean).join(lang === 'ar' ? '، ' : ', '));
+// The same order keeps the same number, also when someone presses the button twice.
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), n => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[n % 31]).join('');
+const codes = new Map();
+const codeOf = x => { const key = [x.id, x.size, x.color].join('|'); if (!codes.has(key)) codes.set(key, newCode()); return codes.get(key); };
+// The shop gets a copy of the order, so it isn't lost when the message is never sent.
+function report(items, code, buyer = {}) {
+  if (editing) return;
+  fetch(`${base}order`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: buyer.name, phone: buyer.phone, area: buyer.area, note: buyer.note, items }) }).catch(() => {});
+}
 const options = x => [x.size && `${t('size')} ${x.size}`, x.color && colorName(x.color)].filter(Boolean).join(', ');
-function orderText(items, buyer = {}) {
+function orderText(items, code, buyer = {}) {
   const line = (x, i) => {
     const p = byId.get(x.id);
-    const cost = p.price == null ? t('ask') : `${x.n} × ${money(p.price)}${p.demo ? ` (${t('demo')})` : ''}`;
+    const cost = p.price == null ? t('ask') : `${x.n} × ${money(p.price)}${p.price_is_demo ? ` (${t('demo')})` : ''}`;
     return [`${items.length > 1 ? i + 1 + '. ' : ''}${nameOf(p)}`, options(x), cost, location.origin + link(p)].filter(Boolean).join('\n');
   };
-  const total = items.reduce((sum, x) => sum + (byId.get(x.id).price ?? 0) * x.n, 0);
-  return [t('hi', { name: own(D, 'name') }), ...items.map(line), items.length > 1 && total ? `${t('total')}: ${money(total)}` : '',
-    [buyer.name && `${t('yourName')}: ${buyer.name}`, buyer.area && `${t('yourArea')}: ${buyer.area}`, buyer.note].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+  const sum = worth(items), extra = sum ? fee(sum) : undefined;
+  return [t('hi', { name: own(D, 'name') }), ...items.map(line),
+    [extra !== undefined && `${t('delivery')}: ${extra ? money(extra) : t('free')}`, sum && (items.length > 1 || extra) && `${t('total')}: ${money(sum + (extra ?? 0))}`].filter(Boolean).join('\n'),
+    [t('number', { n: code }), buyer.name && `${t('yourName')}: ${buyer.name}`, buyer.phone && `${t('yourPhone')}: ${buyer.phone}`, buyer.area && `${t('yourArea')}: ${buyer.area}`, buyer.note].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
 }
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* older browsers */ }
@@ -154,7 +180,7 @@ async function copy(text) {
 }
 // WhatsApp takes the text in its link. Instagram doesn't, so the order is copied and pasted by the customer.
 async function send(text) {
-  if (D.whatsApp) { open(chat(text), '_blank', 'noopener'); return; }
+  if (D.whatsapp) { open(chat(text), '_blank', 'noopener'); return; }
   await copy(text);
   dialog('copied', h`<div class="note-box"><span class="round">${icon('check')}</span><h2>${t('copied')}</h2><p>${t('copiedText')}</p><pre dir="auto">${text}</pre>
     <a class="btn main" href="${chat()}" target="_blank" rel="noopener">${icon('instagram')}${t('openChat')}</a><button class="btn line" data-copy="${text}">${t('copyAgain')}</button></div>`, 'middle');
@@ -188,29 +214,34 @@ function toast(text, action) {
 
 function openBag() {
   const buyer = store.get('buyer', {});
-  const total = bag.reduce((sum, x) => sum + (byId.get(x.id).price ?? 0) * x.n, 0);
-  const unknown = bag.some(x => byId.get(x.id).price == null), demo = bag.some(x => byId.get(x.id).demo);
+  const sum = worth(bag), extra = sum ? fee(sum) : undefined;
+  const unknown = bag.some(x => byId.get(x.id).price == null), demo = bag.some(x => byId.get(x.id).price_is_demo);
   dialog('bag', h`<h2>${t('bag')}</h2>${bag.length ? h`<ul class="lines">${bag.map((x, i) => {
     const p = byId.get(x.id);
     return h`<li><a href="${link(p)}">${photo(p.photos[0], { alt: '' })}</a><div><a class="line-name" href="${link(p)}">${nameOf(p)}</a><p>${options(x)}</p>${price(p)}
       <div class="step"><button data-step="${i},-1" aria-label="${t('less')}">${icon('minus')}</button><output>${x.n}</output><button data-step="${i},1" aria-label="${t('more')}">${icon('plus')}</button></div></div>
       <button class="tool" data-step="${i},-99" aria-label="${t('remove')}: ${nameOf(p)}">${icon('close')}</button></li>`;
   })}</ul>
-  <form class="buyer"><label>${t('yourName')}<input name="name" autocomplete="given-name" maxlength="60" value="${buyer.name ?? ''}"></label><label>${t('yourArea')}<input name="area" autocomplete="address-level2" maxlength="80" value="${buyer.area ?? ''}"></label>
+  <form class="buyer"><label>${t('yourName')}<input name="name" autocomplete="name" maxlength="60" value="${buyer.name ?? ''}"></label><label>${t('yourPhone')}<input name="phone" type="tel" dir="ltr" autocomplete="tel" maxlength="30" value="${buyer.phone ?? ''}"></label>
+    <label class="full">${t('yourArea')}<input name="area" autocomplete="address-level2" maxlength="80" value="${buyer.area ?? ''}"></label>
     <label class="full">${t('yourNote')}<textarea name="note" rows="2" maxlength="400">${buyer.note ?? ''}</textarea></label></form>
-  <div class="pay"><p class="sum"><span>${t('total')}</span><strong><bdi>${total ? money(total) : t('ask')}</bdi></strong></p>${unknown && total ? h`<p class="hint">${t('askNote')}</p>` : ''}${demo ? h`<p class="hint">${t('creditPrices')}</p>` : ''}
-    ${chat() ? h`<button class="btn main" data-send>${icon(D.whatsApp ? 'whatsapp' : 'instagram')}${t('send' + place)}</button><p class="hint">${t(D.whatsApp ? 'waNote' : 'igNote')}</p>` : ''}</div>`
+  <div class="pay">${extra === undefined ? '' : h`<p class="part"><span>${t('goods')}</span><bdi>${money(sum)}</bdi></p><p class="part"><span>${t('delivery')}${extra && D.free_delivery_from != null ? h` <small>(${t('freeFrom', { n: money(D.free_delivery_from) })})</small>` : ''}</span><bdi>${extra ? money(extra) : t('free')}</bdi></p>`}
+    <p class="sum"><span>${t('total')}</span><strong><bdi>${sum ? money(sum + (extra ?? 0)) : t('ask')}</bdi></strong></p>${unknown && sum ? h`<p class="hint">${t('askNote')}</p>` : ''}${demo ? h`<p class="hint">${t('creditPrices')}</p>` : ''}
+    ${chat() ? h`<button class="btn main" data-send>${icon(D.whatsapp ? 'whatsapp' : 'instagram')}${t('send' + place())}</button><p class="hint">${t(D.whatsapp ? 'waNote' : 'igNote')} ${t('kept')}</p>` : ''}</div>`
   : h`<div class="empty"><p>${t('bagEmpty')}</p><a class="btn main" href="${base}shop">${t('shop')}</a></div>`}`);
 }
 
 function openMenu() {
-  dialog('menu', h`<nav class="menu-links"><a href="${base}">${t('home')}</a><a href="${base}shop">${t('shop')}</a>${types.map(x => h`<a href="${typeLink(x.type)}">${own(x, 'type')}</a>`)}<a href="${base}saved">${t('saved')}</a><a href="${base}#contact">${t('contact')}</a></nav>
+  dialog('menu', h`<nav class="menu-links"><a href="${base}">${t('home')}</a><a href="${base}shop">${t('shop')}</a>${types.map(x => h`<a href="${typeLink(x.type)}">${own(x, 'type')}</a>`)}<a href="${base}saved">${t('saved')}</a>${contactPart() ? h`<a href="${base}#contact">${t('contact')}</a>` : ''}</nav>
     ${hasArabic ? h`<button class="btn line" data-lang>${t('other')}</button>` : ''}<div class="menu-end">${contactLinks()}</div>`, 'side start');
 }
 
 const plain = text => (text ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f\u0640\u064b-\u065f\u0670]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-const hay = new Map(D.products.map(p => [p.id, plain([p.name, p.nameAr, p.type, p.typeAr, p.text, p.textAr, ...(p.colors ?? []).flatMap(c => [c, shade(c)?.[1]])].join(' '))]));
-const find = q => { const all = plain(q).split(/\s+/).filter(Boolean); return all.length ? D.products.filter(p => all.every(w => hay.get(p.id).includes(w))) : []; };
+const find = q => {
+  const all = plain(q).split(/\s+/).filter(Boolean);
+  hay ??= new Map(D.products.map(p => [p.id, plain([p.name, p.name_ar, p.type, p.type_ar, p.text, p.text_ar, ...(p.colors ?? []).flatMap(c => [c, shade(c)?.[1]])].join(' '))]));
+  return all.length ? D.products.filter(p => all.every(w => hay.get(p.id).includes(w))) : [];
+};
 
 function openSearch() {
   const box = dialog('search', h`<form class="search" role="search">${icon('search')}<input type="search" name="q" placeholder="${t('hint')}" aria-label="${t('search')}" autocomplete="off" enterkeyhint="search"></form><div class="found" aria-live="polite"></div>`, 'drop');
@@ -242,58 +273,66 @@ function addToBag(x) {
 
 // ---- Parts ----
 const price = p => p.price == null ? h`<p class="price ask">${t('ask')}</p>`
-  : h`<p class="price${p.old ? ' cut' : ''}"><bdi>${money(p.price)}</bdi>${p.old ? h` <s><bdi>${money(p.old)}</bdi></s>` : ''}${p.demo ? h` <small>${t('demo')}</small>` : ''}</p>`;
+  : h`<p class="price${p.old_price ? ' cut' : ''}"><bdi>${money(p.price)}</bdi>${p.old_price ? h` <s><bdi>${money(p.old_price)}</bdi></s>` : ''}${p.price_is_demo ? h` <small>${t('demo')}</small>` : ''}</p>`;
 const heart = p => h`<button class="tool heart" data-save="${p.id}">${icon('heart')}</button>`;
-const card = (p, first) => h`<article class="card"><a class="shot" href="${link(p)}" tabindex="-1" aria-hidden="true">${photo(p.photos[0], { first })}${p.photos[1] ? photo(p.photos[1], { cls: 'second' }) : ''}</a>
-  ${off(p) ? h`<span class="tag">${t('off', { n: off(p) })}</span>` : ''}${heart(p)}<button class="tool quick" data-quick="${p.id}" aria-label="${t('add')}: ${nameOf(p)}">${icon('plus')}</button>
+const card = (p, first) => h`<article class="card${p.sold_out ? ' gone' : ''}"><a class="shot" href="${link(p)}" tabindex="-1" aria-hidden="true">${photo(p.photos[0], { first })}${p.photos[1] ? photo(p.photos[1], { cls: 'second' }) : ''}</a>
+  ${p.sold_out ? h`<span class="tag">${t('soldOut')}</span>` : off(p) ? h`<span class="tag">${t('off', { n: off(p) })}</span>` : ''}${heart(p)}${p.sold_out ? '' : h`<button class="tool quick" data-quick="${p.id}" aria-label="${t('add')}: ${nameOf(p)}">${icon('plus')}</button>`}
   <div class="words"><h3><a href="${link(p)}">${nameOf(p)}</a></h3>${price(p)}</div></article>`;
 // Fills every row of the home page, whatever the number of products (12 columns).
-const rows = { 8: look === 'clean' ? [6, 3, 3, 3, 3, 4, 4, 4] : [3, 3, 3, 3, 3, 3, 3, 3], 7: [4, 4, 4, 3, 3, 3, 3], 6: [4, 4, 4, 4, 4, 4], 5: [6, 3, 3, 3, 3], 4: [3, 3, 3, 3], 3: [4, 4, 4], 2: [6, 6], 1: [6] };
-const shelf = list => h`<div class="grid shelf${list.length % 2 ? ' odd' : ''}">${list.map((p, i) => h`<div class="cell${rows[list.length][i] === 6 && list.length > 4 ? ' big' : ''}" style="--span:${rows[list.length][i]}">${card(p)}</div>`)}</div>`;
+const rows = n => ({ 8: look === 'clean' ? [6, 3, 3, 3, 3, 4, 4, 4] : [3, 3, 3, 3, 3, 3, 3, 3], 7: [4, 4, 4, 3, 3, 3, 3], 6: [4, 4, 4, 4, 4, 4], 5: [6, 3, 3, 3, 3], 4: [3, 3, 3, 3], 3: [4, 4, 4], 2: [6, 6], 1: [6] })[n];
+const shelf = list => h`<div class="grid shelf${list.length % 2 ? ' odd' : ''}">${list.map((p, i) => h`<div class="cell${rows(list.length)[i] === 6 && list.length > 4 ? ' big' : ''}" style="--span:${rows(list.length)[i]}">${card(p)}</div>`)}</div>`;
 const grid = list => h`<div class="grid">${list.map((p, i) => h`<div class="cell">${card(p, i < 4)}</div>`)}</div>`;
-const choices = p => h`${p.colors ? h`<fieldset class="colors"><legend>${t('color')}</legend>${p.colors.map(c => h`<label class="chip"><input type="radio" name="color-${p.id}" value="${c}" ${p.colors.length === 1 ? h`checked` : ''}>${dot(c)}${colorName(c)}</label>`)}</fieldset>` : ''}
-  ${p.sizes ? h`<fieldset class="sizes"><legend>${t('size')}</legend>${p.sizes.map(s => h`<label class="chip"><input type="radio" name="size-${p.id}" value="${s}" ${p.sizes.length === 1 ? h`checked` : ''}>${s}</label>`)}</fieldset>` : ''}`;
-const facts = () => ['delivery', 'payment', 'exchange'].filter(k => own(D, k)).map(k => ({ icon: { delivery: 'truck', payment: 'cash', exchange: 'swap' }[k], title: t(k), text: own(D, k) }));
-const contactLinks = () => h`${D.whatsApp ? h`<a class="contact" href="${chat(t('hiEmpty', { name: own(D, 'name') }))}" target="_blank" rel="noopener">${icon('whatsapp')}WhatsApp</a>` : ''}${D.instagram ? h`<a class="contact" href="https://www.instagram.com/${D.instagram}/" target="_blank" rel="noopener">${icon('instagram')}<bdi>@${D.instagram}</bdi></a>` : ''}${D.phone ? h`<a class="contact" href="tel:${D.phone.replace(/[^\d+]/g, '')}">${icon('phone')}<bdi>${D.phone}</bdi></a>` : ''}`;
+const choices = p => h`${p.colors ? h`<fieldset class="colors" ${at('colors')}><legend>${t('color')}</legend>${p.colors.map(c => h`<label class="chip"><input type="radio" name="color-${p.id}" value="${c}" ${p.colors.length === 1 ? h`checked` : ''}>${dot(c)}${colorName(c)}</label>`)}</fieldset>` : ''}
+  ${p.sizes ? h`<fieldset class="sizes" ${at('sizes')}><legend>${t('size')}</legend>${p.sizes.map(s => h`<label class="chip"><input type="radio" name="size-${p.id}" value="${s}" ${p.sizes.length === 1 ? h`checked` : ''}>${s}</label>`)}</fieldset>` : ''}`;
+const facts = () => ['delivery', 'payment', 'exchange'].map(k => ({ key: k, icon: { delivery: 'truck', payment: 'cash', exchange: 'swap' }[k], title: t(k), text: k === 'delivery' ? delivery() : own(D, k) })).filter(f => f.text);
+const contactLinks = () => [
+  D.whatsapp && ['whatsapp', chat(t('hiEmpty', { name: own(D, 'name') })), 'WhatsApp'], D.instagram && ['instagram', `https://www.instagram.com/${D.instagram}/`, '@' + D.instagram],
+  D.facebook && ['facebook', D.facebook, 'Facebook'], D.tiktok && ['tiktok', `https://www.tiktok.com/@${D.tiktok}`, 'TikTok'], D.phone && ['phone', `tel:${D.phone.replace(/[^\d+]/g, '')}`, D.phone],
+].filter(Boolean).map(([key, href, text]) => h`<a class="contact" href="${href}" ${key === 'phone' ? '' : h`target="_blank" rel="noopener"`} ${at(key)}>${icon(key)}<bdi>${text}</bdi></a>`);
+const visits = () => [
+  own(D, 'address') || own(D, 'city') ? { key: 'address', icon: 'pin', title: t('address'), text: [own(D, 'address'), own(D, 'city')].filter(Boolean).join(lang === 'ar' ? '، ' : ', '), url: D.map, link: t('map') } : null,
+  own(D, 'hours') ? { key: 'hours', icon: 'clock', title: t('hours'), text: own(D, 'hours') } : null].filter(Boolean);
+// A shop that is still empty has nothing to show there.
+const contactPart = () => own(D, 'about') || visits().length || contactLinks().length;
 
+// Everything on the page is written by this. The editor uses its own, which only touches what changed.
+let put = (box, content) => { box.innerHTML = content; };
+document.body.insertAdjacentHTML('afterbegin', '<div id="page"></div>');
 function frame() {
   html.lang = lang;
   html.dir = t('dir');
-  const brand = h`${D.logo ? h`<img src="${file(D.logo)}" alt="" width="40" height="40">` : ''}<span>${own(D, 'name')}</span>`;
-  const strip = own(D, 'delivery');
-  document.querySelectorAll('.skip,.strip,.top,main,.end,.toast').forEach(el => el.remove());
-  document.body.insertAdjacentHTML('afterbegin', h`<a class="skip" href="#main">${t('skip')}</a>${strip ? h`<p class="strip">${icon('truck')}${strip}</p>` : ''}
+  const brand = h`${D.logo ? h`<img src="${file(D.logo.src)}" alt="" width="40" height="40">` : ''}<span>${own(D, 'name')}</span>`;
+  const notice = own(D, 'notice'), strip = notice || delivery();
+  put($('#page'), h`<a class="skip" href="#main">${t('skip')}</a>${strip ? h`<p class="strip" ${at(notice ? 'notice' : 'delivery')}>${notice ? '' : icon('truck')}${strip}</p>` : ''}
   <header class="top"><button class="tool burger" data-open="menu" aria-label="${t('menu')}">${icon('menu')}</button><a class="brand${own(D, 'name').length > 24 ? ' long longer' : own(D, 'name').length > 13 ? ' long' : ''}" href="${base}">${brand}</a>
-    <nav class="links"><a href="${base}shop">${t('shop')}</a>${types.slice(0, 5).map(x => h`<a href="${typeLink(x.type)}">${own(x, 'type')}</a>`)}<a href="${base}#contact">${t('contact')}</a></nav>
+    <nav class="links"><a href="${base}shop">${t('shop')}</a>${types.slice(0, 5).map(x => h`<a href="${typeLink(x.type)}">${own(x, 'type')}</a>`)}${contactPart() ? h`<a href="${base}#contact">${t('contact')}</a>` : ''}</nav>
     <div class="tools"><button class="tool" data-open="search" aria-label="${t('search')}">${icon('search')}</button>${hasArabic ? h`<button class="tool lang" data-lang aria-label="${t('other')}" lang="${lang === 'ar' ? 'en' : 'ar'}">${t('otherShort')}</button>` : ''}
       <a class="tool to-saved" href="${base}saved" aria-label="${t('saved')}">${icon('heart')}<b data-count="saved" hidden></b></a><button class="tool" data-open="bag" aria-label="${t('bag')}">${icon('bag')}<b data-count="bag" hidden></b></button></div></header>
   <main id="main" tabindex="-1"></main>
-  <footer class="end"><p class="end-name">${own(D, 'name')}</p><nav>${contactLinks()}</nav><p class="credit">${t('credit', { name: own(D, 'name') })} ${D.products.some(p => p.demo) ? t('creditPrices') : ''}</p></footer>
+  <footer class="end"><p class="end-name" ${at('name')}>${own(D, 'name')}</p><nav>${contactLinks()}</nav><p class="credit">${real ? `© ${new Date().getFullYear()} ${own(D, 'name')}` : h`${t('credit', { name: own(D, 'name') })} ${D.products.some(p => p.price_is_demo) ? t('creditPrices') : ''}`}</p></footer>
   <div class="toast" role="status"></div>`);
 }
 
 // ---- Home ----
 const sells = () => [own(D, 'sells'), own(D, 'city')].filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
-// The bold look opens with a few products; the list below it goes on after those.
-const top = D.products.length >= 8 ? 4 : D.products.length >= 6 ? 3 : Math.min(3, D.products.length);
 const heroes = {
   // The name fills the width of the page, above photos that open when you point at them.
   bold() {
     const first = D.products.slice(0, top);
     const tiles = [...(D.hero && !first.some(p => p.photos.some(f => f.src === D.hero.src)) ? [{ f: D.hero }] : []), ...first.map(p => ({ f: p.photos[0], p }))];
-    return h`<section class="hero"><h1 class="fit" aria-label="${own(D, 'name')}">${lines(own(D, 'name')).map(x => h`<span aria-hidden="true">${x}</span>`)}</h1>
-      <div class="hero-line"><p>${own(D, 'tagline') || sells()}</p><a class="btn on" href="${base}shop">${t('shop')}${icon('arrow', 'turn')}</a></div>
-      <div class="rail">${tiles.map((x, i) => h`<a class="tile" href="${x.p ? link(x.p) : base + 'shop'}">${photo(x.f, { alt: x.p ? nameOf(x.p) : '', first: i < 2 })}${x.p ? h`<span class="label"><span>${nameOf(x.p)}</span>${price(x.p)}</span>` : ''}</a>`)}</div></section>`;
+    return h`<section class="hero"><h1 class="fit" aria-label="${own(D, 'name')}" ${at('name')}>${lines(own(D, 'name')).map(x => h`<span aria-hidden="true">${x}</span>`)}</h1>
+      <div class="hero-line"><p ${at('tagline')}>${own(D, 'tagline') || sells()}</p>${D.products.length ? h`<a class="btn on" href="${base}shop">${t('shop')}${icon('arrow', 'turn')}</a>` : ''}</div>
+      ${tiles.length ? h`<div class="rail">${tiles.map((x, i) => h`<a class="tile" href="${x.p ? link(x.p) : base + 'shop'}">${photo(x.f, { alt: x.p ? nameOf(x.p) : '', first: i < 2 })}${x.p ? h`<span class="label"><span>${nameOf(x.p)}</span>${price(x.p)}</span>` : ''}</a>`)}</div>` : ''}</section>`;
   },
   soft() {
     const more = D.products.map(p => p.photos[0]).filter(f => f.src !== heroPhoto?.src);
-    return h`<section class="hero"><div class="hero-text"><p class="sells">${sells()}</p><h1 ${word(own(D, 'tagline') || own(D, 'name'))}>${own(D, 'tagline') || own(D, 'name')}</h1><a class="btn main" href="${base}shop">${t('shop')}${icon('arrow', 'turn')}</a></div>
-      <div class="cluster" aria-hidden="true"><i class="blob"></i>${heroPhoto ? h`<div class="flower">${photo(heroPhoto, { first: true })}</div>` : ''}${more[0] ? h`<div class="ball">${photo(more[0], { first: true })}</div>` : ''}${more[1] ? h`<div class="arch">${photo(more[1], { first: true })}</div>` : ''}</div></section>`;
+    return h`<section class="hero${heroPhoto ? '' : ' bare'}"><div class="hero-text"><p class="sells" ${at('sells')}>${sells()}</p><h1 ${word(own(D, 'tagline') || own(D, 'name'))} ${at('tagline')}>${own(D, 'tagline') || own(D, 'name')}</h1>${D.products.length ? h`<a class="btn main" href="${base}shop">${t('shop')}${icon('arrow', 'turn')}</a>` : ''}</div>
+      ${heroPhoto ? h`<div class="cluster" aria-hidden="true" ${at('hero')}><i class="blob"></i><div class="flower">${photo(heroPhoto, { first: true })}</div>${more[0] ? h`<div class="ball">${photo(more[0], { first: true })}</div>` : ''}${more[1] ? h`<div class="arch">${photo(more[1], { first: true })}</div>` : ''}</div>` : ''}</section>`;
   },
   // The name is cut into the edge of the photo. Pointing at a type shows it in the photo.
   clean() {
-    return h`<section class="hero"><a class="hero-photo" href="${base}shop" tabindex="-1" aria-hidden="true">${heroPhoto ? photo(heroPhoto, { first: true }) : ''}${types.length > 1 ? types.slice(0, 6).map(x => photo(typePhoto(x), { cls: 'swap' })) : ''}</a>
-      <div class="hero-text"><h1 ${word(own(D, 'name'))}><span class="paper" aria-hidden="true"><i>${own(D, 'name')}</i></span><span class="ink"><i>${own(D, 'name')}</i></span></h1><p class="tagline">${own(D, 'tagline') || sells()}</p><a class="btn main" href="${base}shop">${t('shop')}</a>
+    return h`<section class="hero${heroPhoto ? '' : ' bare'}">${heroPhoto ? h`<a class="hero-photo" href="${base}shop" tabindex="-1" aria-hidden="true" ${at('hero')}>${photo(heroPhoto, { first: true })}${types.length > 1 ? types.slice(0, 6).map(x => photo(typePhoto(x), { cls: 'swap' })) : ''}</a>` : ''}
+      <div class="hero-text"><h1 ${word(own(D, 'name'))} ${at('name')}><span class="paper" aria-hidden="true"><i>${own(D, 'name')}</i></span><span class="ink"><i>${own(D, 'name')}</i></span></h1><p class="tagline" ${at('tagline')}>${own(D, 'tagline') || sells()}</p>${D.products.length ? h`<a class="btn main" href="${base}shop">${t('shop')}</a>` : ''}
       ${types.length > 1 ? h`<ul class="index">${types.slice(0, 6).map((x, i) => h`<li><a href="${typeLink(x.type)}" data-swap="${i}"><span>${own(x, 'type')}</span><small>${x.list.length}</small></a></li>`)}</ul>` : ''}</div></section>`;
   },
 };
@@ -320,14 +359,14 @@ const typeRow = () => types.length < 2 ? '' : h`<section class="types" aria-labe
 function home() {
   const start = look === 'bold' && D.products.length >= 6 ? top : 0, list = D.products.slice(start, start + 8), facts_ = facts();
   const about = own(D, 'about');
-  const infos = [own(D, 'address') || own(D, 'city') ? { icon: 'pin', title: t('address'), text: [own(D, 'address'), own(D, 'city')].filter(Boolean).join(lang === 'ar' ? '، ' : ', '), url: D.map, link: t('map') } : null, own(D, 'hours') ? { icon: 'clock', title: t('hours'), text: own(D, 'hours') } : null].filter(Boolean);
+  const infos = visits(), links = contactLinks();
   return h`${heroes[look]()}
     ${look === 'soft' ? typeRow() : ''}
-    ${list.length ? h`<section class="fresh"><div class="head"><h2>${t('fresh')}</h2>${D.products.length > 4 ? h`<a class="more" href="${base}shop">${t('seeAll', { n: D.products.length })}${icon('arrow', 'turn')}</a>` : ''}</div>${shelf(list)}</section>` : ''}
+    ${list.length ? h`<section class="fresh"><div class="head"><h2>${t('fresh')}</h2>${D.products.length > 4 ? h`<a class="more" href="${base}shop">${t('seeAll', { n: D.products.length })}${icon('arrow', 'turn')}</a>` : ''}</div>${shelf(list)}</section>` : D.products.length ? '' : h`<section class="fresh"><p class="soon">${t('soon')}</p></section>`}
     ${look === 'soft' ? '' : typeRow()}
-    ${facts_.length ? h`<section class="facts">${facts_.map(f => h`<div>${icon(f.icon)}<h3>${f.title}</h3><p>${f.text}</p></div>`)}</section>` : ''}
-    <section class="contact-us" id="contact" tabindex="-1">${about ? h`<div class="about"><h2>${t('about')}</h2><p>${about}</p></div>` : ''}
-      <div class="visit"><h2>${t('contact')}</h2>${infos.map(f => h`<div class="info">${icon(f.icon)}<div><h3>${f.title}</h3><p>${f.text}</p>${f.url ? h`<a href="${f.url}" target="_blank" rel="noopener">${f.link}</a>` : ''}</div></div>`)}<div class="contacts">${contactLinks()}</div></div></section>`;
+    ${facts_.length ? h`<section class="facts">${facts_.map(f => h`<div ${at(f.key)}>${icon(f.icon)}<h3>${f.title}</h3><p>${f.text}</p></div>`)}</section>` : ''}
+    ${contactPart() ? h`<section class="contact-us" id="contact" tabindex="-1">${about ? h`<div class="about" ${at('about')}><h2>${t('about')}</h2><p>${about}</p></div>` : ''}
+      ${infos.length || links.length ? h`<div class="visit"><h2>${t('contact')}</h2>${infos.map(f => h`<div class="info" ${at(f.key)}>${icon(f.icon)}<div><h3>${f.title}</h3><p>${f.text}</p>${f.url ? h`<a href="${f.url}" target="_blank" rel="noopener">${f.link}</a>` : ''}</div></div>`)}<div class="contacts">${links}</div></div>` : ''}</section>` : ''}`;
 }
 
 // ---- Collection ----
@@ -340,7 +379,7 @@ function choose(params) {
   const type = params.get('type') ?? '', size = many('size'), color = many('color').map(c => c.toLowerCase()), max = +params.get('max') || 0, sale = params.has('sale'), sort = params.get('sort') ?? '';
   let list = q ? find(q) : [...D.products];
   const pool = list.filter(p => !type || p.type === type);
-  list = pool.filter(p => (!size.length || p.sizes?.some(s => size.includes(s))) && (!color.length || p.colors?.some(c => color.includes(c.toLowerCase()))) && (!max || p.price != null && p.price <= max) && (!sale || p.old));
+  list = pool.filter(p => (!size.length || p.sizes?.some(s => size.includes(s))) && (!color.length || p.colors?.some(c => color.includes(c.toLowerCase()))) && (!max || p.price != null && p.price <= max) && (!sale || p.old_price));
   if (sort) list.sort((a, b) => (sort === 'low' ? 1 : -1) * ((a.price ?? (sort === 'low' ? 1e12 : -1)) - (b.price ?? (sort === 'low' ? 1e12 : -1))));
   return { q, type, size, color, max, sale, sort, pool, list, active: size.length + color.length + (max ? 1 : 0) + (sale ? 1 : 0) };
 }
@@ -350,7 +389,7 @@ function filters(c) {
   return h`<form class="filters">${sizes.length > 1 ? h`<fieldset><legend>${t('size')}</legend><div class="chips">${sizes.map(s => h`<label class="chip"><input type="checkbox" name="size" value="${s}" ${c.size.includes(s) ? h`checked` : ''}>${s}</label>`)}</div></fieldset>` : ''}
     ${colors.length > 1 ? h`<fieldset><legend>${t('color')}</legend><div class="chips">${colors.map(x => h`<label class="chip"><input type="checkbox" name="color" value="${x}" ${c.color.includes(x.toLowerCase()) ? h`checked` : ''}>${dot(x)}${colorName(x)}</label>`)}</div></fieldset>` : ''}
     ${top > bottom ? h`<fieldset><legend>${t('price')}</legend><label class="range"><output>${t('upTo', { n: money(c.max || top) })}</output><input type="range" name="max" min="${bottom + step}" max="${top}" step="${step}" value="${c.max || top}" aria-label="${t('price')}"></label></fieldset>` : ''}
-    ${c.pool.some(p => p.old) && c.pool.some(p => !p.old) ? h`<label class="check"><input type="checkbox" name="sale" ${c.sale ? h`checked` : ''}>${t('sale')}</label>` : ''}
+    ${c.pool.some(p => p.old_price) && c.pool.some(p => !p.old_price) ? h`<label class="check"><input type="checkbox" name="sale" ${c.sale ? h`checked` : ''}>${t('sale')}</label>` : ''}
     ${c.active ? h`<button type="button" class="more" data-clear>${t('clear')}</button>` : ''}</form>`;
 }
 const query = (params, change) => {
@@ -367,7 +406,7 @@ function collection(params) {
     <div class="bar">${types.length > 1 ? h`<nav class="chips" aria-label="${t('types')}"><a class="chip" href="${query(params, { type: '' })}" ${c.type ? '' : h`aria-current="true"`}>${t('all')}</a>${types.map(x => h`<a class="chip" href="${query(params, { type: x.type, size: '', color: '', max: '' })}" ${c.type === x.type ? h`aria-current="true"` : ''}>${own(x, 'type')}</a>`)}</nav>` : ''}
       <div class="bar-end">${hasFilters ? h`<button class="btn line small only-small" data-open="filters">${icon('filter')}${t('filter')}${c.active ? h`<b>${c.active}</b>` : ''}</button>` : ''}
       <label class="sort"><span>${t('sort')}</span><select name="sort"><option value="">${t('newest')}</option><option value="low" ${c.sort === 'low' ? h`selected` : ''}>${t('low')}</option><option value="high" ${c.sort === 'high' ? h`selected` : ''}>${t('high')}</option></select></label></div></div>
-    <div class="shop-body${hasFilters ? '' : ' plain'}">${hasFilters ? h`<aside aria-label="${t('filter')}">${side}</aside>` : ''}${c.list.length ? grid(c.list) : h`<div class="empty"><p>${t('noMatch')}</p><a class="btn line" href="${base}shop">${t('clear')}</a></div>`}</div></section>`;
+    <div class="shop-body${hasFilters ? '' : ' plain'}">${hasFilters ? h`<aside aria-label="${t('filter')}">${side}</aside>` : ''}${c.list.length ? grid(c.list) : D.products.length ? h`<div class="empty"><p>${t('noMatch')}</p><a class="btn line" href="${base}shop">${t('clear')}</a></div>` : h`<div class="empty"><p>${t('soon')}</p></div>`}</div></section>`;
 }
 function openFilters() {
   const c = choose(now().params);
@@ -382,20 +421,21 @@ function filterChanged(form) {
 }
 
 // ---- Product ----
+const buy = p => p.sold_out ? h`<button class="btn main" disabled>${t('soldOut')}</button>` : h`<button class="btn main" data-buy="${p.id}">${t('add')}</button>`;
 function productPage(p) {
   const text = own(p, 'text'), note = facts(), several = p.photos.length > 1, x = types.find(y => y.type === p.type);
   const like = [...D.products.filter(o => o !== p && o.type === p.type), ...D.products.filter(o => o !== p && o.type !== p.type)].slice(0, 4);
-  return h`<section class="product"><div class="gallery"><div class="slides" tabindex="0" aria-label="${nameOf(p)}">${p.photos.map((f, i) => h`<button data-zoom="${i}" aria-label="${t('zoom')} ${i + 1}">${photo(f, { alt: `${nameOf(p)}, ${t('photo', { n: i + 1 })}`, first: !i })}</button>`)}</div>
+  return h`<section class="product"><div class="gallery" ${at('photos')}><div class="slides" tabindex="0" aria-label="${nameOf(p)}">${p.photos.length ? '' : photo()}${p.photos.map((f, i) => h`<button data-zoom="${i}" aria-label="${t('zoom')} ${i + 1}">${photo(f, { alt: `${nameOf(p)}, ${t('photo', { n: i + 1 })}`, first: !i })}</button>`)}</div>
       ${several ? h`<div class="thumbs">${p.photos.map((f, i) => h`<button data-slide="${i}" aria-label="${t('photo', { n: i + 1 })}" ${i ? '' : h`aria-current="true"`}>${photo(f)}</button>`)}</div>` : ''}</div>
-    <div class="buy"><nav class="crumbs"><a href="${base}shop">${t('shop')}</a>${x ? h`<a href="${typeLink(x.type)}">${own(x, 'type')}</a>` : ''}</nav>
-      <h1>${nameOf(p)}</h1><div class="cost">${price(p)}${off(p) ? h`<span class="tag">${t('off', { n: off(p) })}</span>` : ''}</div>${p.demo ? h`<p class="hint">${t('demoNote')}</p>` : ''}
-      ${choices(p)}
-      <div class="act"><button class="btn main" data-buy="${p.id}">${t('add')}</button><button class="tool heart" data-save="${p.id}">${icon('heart')}</button><button class="tool" data-share aria-label="${t('share')}">${icon('share')}</button></div>
-      ${chat() ? h`<button class="btn line" data-direct="${p.id}">${icon(D.whatsApp ? 'whatsapp' : 'instagram')}${t('order' + place)}</button>` : ''}
-      ${text ? h`<p class="about-product">${text}</p>` : ''}
+    <div class="buy"><nav class="crumbs" ${at('type')}><a href="${base}shop">${t('shop')}</a>${x ? h`<a href="${typeLink(x.type)}">${own(x, 'type')}</a>` : ''}</nav>
+      <h1 ${at('name')}>${nameOf(p)}</h1><div class="cost" ${at('price')}>${price(p)}${off(p) ? h`<span class="tag">${t('off', { n: off(p) })}</span>` : ''}</div>${p.price_is_demo ? h`<p class="hint">${t('demoNote')}</p>` : ''}
+      ${p.sold_out ? '' : choices(p)}
+      <div class="act">${buy(p)}<button class="tool heart" data-save="${p.id}">${icon('heart')}</button><button class="tool" data-share aria-label="${t('share')}">${icon('share')}</button></div>
+      ${chat() ? h`<button class="btn line" ${p.sold_out ? h`data-question="${p.id}"` : h`data-direct="${p.id}"`}>${icon(D.whatsapp ? 'whatsapp' : 'instagram')}${t((p.sold_out ? 'ask' : 'order') + place())}</button>` : ''}
+      ${text ? h`<p class="about-product" ${at('text')}>${text}</p>` : ''}
       ${note.length ? h`<dl class="terms">${note.map(f => h`<div><dt>${icon(f.icon)}${f.title}</dt><dd>${f.text}</dd></div>`)}</dl>` : ''}
       ${p.post ? h`<a class="more" href="${p.post}" target="_blank" rel="noopener">${icon('instagram')}${t('onInstagram')}</a>` : ''}
-      <div class="dock"><div><p>${nameOf(p)}</p>${price(p)}</div><button class="btn main" data-buy="${p.id}">${t('add')}</button></div></div></section>
+      <div class="dock"><div><p>${nameOf(p)}</p>${price(p)}</div>${buy(p)}</div></div></section>
     ${like.length ? h`<section class="fresh like"><div class="head"><h2>${t('like')}</h2></div>${grid(like)}</section>` : ''}`;
 }
 // Reads the chosen size and colour next to a button. Says what is missing instead of guessing.
@@ -426,7 +466,7 @@ function show() {
   const { path, params } = now(), p = path.startsWith('p/') ? byId.get(path.slice(2)) : null;
   const page = path === '' ? home() : path === 'shop' ? collection(params) : path === 'saved' ? savedPage() : p ? productPage(p) : lostPage();
   const main = $('main');
-  main.innerHTML = page;
+  put(main, page);
   main.dataset.page = path.split('/')[0] || 'home';
   const type = path === 'shop' && params.get('type');
   document.title = [p ? nameOf(p) : path === 'shop' ? (type ? own(types.find(x => x.type === type) ?? { type }, 'type') : t('shop')) : path === 'saved' ? t('saved') : path ? t('lost') : '', own(D, 'name')].filter(Boolean).join(' | ');
@@ -437,6 +477,7 @@ function show() {
 }
 function go(href, { replace = false, stay = false, keepDialogs = false, from = null } = {}) {
   if (!keepDialogs) closeAll();
+  replace ||= editing;   // the Back button belongs to the dashboard there
   if (!replace) history.replaceState({ y: scrollY }, '');
   history[replace ? 'replaceState' : 'pushState']({ y: 0 }, '', href);
   const change = () => {
@@ -444,9 +485,9 @@ function go(href, { replace = false, stay = false, keepDialogs = false, from = n
     if (stay) return;
     const target = location.hash && document.getElementById(location.hash.slice(1));
     if (target) target.scrollIntoView(); else scrollTo({ top: 0, behavior: 'instant' });
-    $('main').focus({ preventScroll: true });
+    if (!editing) $('main').focus({ preventScroll: true });
   };
-  if (stay || calm.matches || !document.startViewTransition) { change(); return; }
+  if (stay || editing || calm.matches || !document.startViewTransition) { change(); return; }
   // The photo you tap grows into the photo of the product page.
   const shot = from?.querySelector('img');
   if (shot && href.includes('/p/')) shot.style.viewTransitionName = 'photo';
@@ -461,7 +502,7 @@ function watch() {
   const act = $('.act'), dock = $('.dock');
   document.body.classList.toggle('docked', !!dock);
   if (dock) { dockWatch = new IntersectionObserver(([x]) => dock.classList.toggle('off', x.isIntersecting)); dockWatch.observe(act); }
-  if (!calm.matches) {
+  if (!calm.matches && !editing) {
     seen = new IntersectionObserver(list => list.forEach(x => { if (x.isIntersecting) { x.target.classList.remove('wait'); seen.unobserve(x.target); } }), { rootMargin: '0px 0px -8% 0px' });
     document.querySelectorAll('main[data-page=home] .shelf .cell, .types li, .facts > div').forEach(el => { if (el.getBoundingClientRect().top > innerHeight) { el.classList.add('wait'); seen.observe(el); } });
   }
@@ -493,7 +534,8 @@ document.addEventListener('click', e => {
   }
   else if (d.quick) quickAdd(d.quick);
   else if (d.buy) { const x = chosen(el); if (x) { el.closest('dialog')?.close(); addToBag(x); } }
-  else if (d.direct) { const x = chosen(el); if (x) send(orderText([x])); }
+  else if (d.direct) { const x = chosen(el); if (x) { send(orderText([x], codeOf(x))); report([x], codeOf(x)); } }
+  else if (d.question) send(`${t('hiAsk', { name: own(D, 'name') })}\n${nameOf(byId.get(d.question))}\n${location.origin + link(byId.get(d.question))}`);
   else if (d.step) {
     const [i, by] = d.step.split(',').map(Number);
     bag[i].n = Math.min(99, bag[i].n + by);
@@ -503,10 +545,13 @@ document.addEventListener('click', e => {
   else if ('send' in d) {
     const buyer = Object.fromEntries(new FormData($('#bag form')));
     store.set('buyer', { ...buyer, note: '' });
-    send(orderText(bag, buyer));
+    const code = store.get('code', '') || newCode();
+    store.set('code', code);
+    send(orderText(bag, code, buyer));
+    report(bag, code, buyer);
     toast(t('sentAsk'), h`<button data-empty>${t('emptyBag')}</button>`);
   }
-  else if ('empty' in d) { bag = []; keep(); closeAll(); $('.toast').classList.remove('on'); }
+  else if ('empty' in d) { bag = []; store.set('code', ''); keep(); closeAll(); $('.toast').classList.remove('on'); }
   else if ('clear' in d) { const inside = el.closest('dialog'); go(query(now().params, { size: '', color: '', max: '', sale: '' }), { replace: true, stay: true, keepDialogs: !!inside }); if (inside) openFilters(); }
   else if (d.copy) copy(d.copy).then(() => { el.textContent = t('copied'); });
   else if (d.slide) { const s = $('.slides'); s.scrollTo({ left: s.children[d.slide].offsetLeft - s.children[0].offsetLeft, behavior: calm.matches ? 'auto' : 'smooth' }); }
@@ -523,8 +568,9 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => { if (e.target.type === 'range') e.target.previousElementSibling.textContent = t('upTo', { n: money(+e.target.value) }); });
 document.addEventListener('submit', e => { if (e.target.matches('.buyer,.filters')) e.preventDefault(); });
 // Clean look: the photo follows the type you point at.
-const swap = e => { const el = e.target.closest?.('[data-swap]'); document.querySelectorAll('.swap').forEach((f, i) => f.classList.toggle('on', !!el && i === +el.dataset.swap)); };
-if (look === 'clean') { document.addEventListener('mouseover', swap); document.addEventListener('focusin', swap); }
+const swap = e => { if (look !== 'clean') return; const el = e.target.closest?.('[data-swap]'); document.querySelectorAll('.swap').forEach((f, i) => f.classList.toggle('on', !!el && i === +el.dataset.swap)); };
+document.addEventListener('mouseover', swap);
+document.addEventListener('focusin', swap);
 
 addEventListener('resize', fit);
 wide.addEventListener('change', () => { if (now().path === '') show(); });
@@ -533,4 +579,8 @@ frame();
 show();
 document.fonts?.ready.then(fit);
 if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+if (editing) window.editor({
+  use(writer) { put = writer; }, update(data, language) { load(data); lang = language; frame(); show(); }, go: path => go(base + path), path: () => now().path,
+  colours: Object.entries(palette).map(([name, [colour]]) => [name, colour]),
+});
 })();

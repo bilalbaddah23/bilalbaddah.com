@@ -3,6 +3,8 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Primitives;
@@ -34,11 +36,12 @@ sealed class ShopDesign(string folder, bool development)
         return files[name] = new(plain, small, ShopSite.TypeOf(name)!, Convert.ToHexString(SHA256.HashData(plain))[..10].ToLowerInvariant(), changed);
     }
 
-    public string Template => Encoding.UTF8.GetString(Get("page.html")!.Plain);
+    public string Text(string name) => Encoding.UTF8.GetString(Get(name)!.Plain);
 }
 
-// Serves the shops at /shop-name/. Everyone can open them; nothing here can reach the dashboard.
-sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits)
+// Serves the shops at /shop-name/, or at the top of the client's own domain. Everyone can open them; nothing here
+// can reach the dashboard.
+sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits, Orders orders, OwnDomains domains)
 {
     static readonly Dictionary<string, string> types = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -53,46 +56,98 @@ sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits)
 
     public async Task<bool> TryServe(HttpContext ctx)
     {
-        var path = ctx.Request.Path.Value ?? "/";
-        var end = path.IndexOf('/', 1);
-        var name = end < 0 ? path[1..] : path[1..end];
-        if (name.Length is < 2 or > 60 || catalog.Live(name.ToLowerInvariant()) is not { } shop) return false;
+        var (req, res) = (ctx.Request, ctx.Response);
+        var path = req.Path.Value ?? "/";
+        string root = "/", rest = path[1..];
+        var moved = false;
+        if (catalog.ByHost(req.Host.Host) is not { } shop)
+        {
+            var end = path.IndexOf('/', 1);
+            var name = end < 0 ? rest : path[1..end];
+            if (name.Length is < 2 or > 60 || catalog.Live(name.ToLowerInvariant()) is not { } found) return false;
+            shop = found;
+            root = $"/{shop.Slug}/";
+            rest = end < 0 ? "" : path[(end + 1)..];
+            moved = end < 0 || name != shop.Slug;
+        }
 
-        var res = ctx.Response;
-        var origin = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+        var origin = $"{req.Scheme}://{req.Host}";
         // Shops share the address with the dashboard, so their scripts may only talk to their own folder.
         res.Headers.ContentSecurityPolicy = shop.Data is null
-            ? $"default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:; connect-src {origin}/{shop.Slug}/; object-src 'none'; worker-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'self'"
-            : "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+            ? $"default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:; connect-src {origin}{root}; object-src 'none'; worker-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'self'"
+            : $"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src {origin}{root}order; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
         res.Headers.Remove("Cross-Origin-Opener-Policy");
-        res.Headers["X-Robots-Tag"] = "noindex";
+        if (!shop.Shop.Real || shop.Shop.Paused) res.Headers["X-Robots-Tag"] = "noindex";
 
-        if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method))
+        if (HttpMethods.IsPost(req.Method) && rest == "order" && shop.Data is not null && !shop.Shop.Paused) { await TakeOrder(ctx, shop, origin); return true; }
+        if (!HttpMethods.IsGet(req.Method) && !HttpMethods.IsHead(req.Method))
         {
             res.Headers.Allow = "GET, HEAD";
             res.StatusCode = 405;
             return true;
         }
-        if (end < 0 || name != shop.Slug)
-        {
-            res.Redirect($"/{shop.Slug}{(end < 0 ? "/" : new PathString(path[end..]).ToUriComponent())}{ctx.Request.QueryString}");
-            return true;
-        }
-        var rest = path[(end + 1)..];
-        if (shop.Data is null) await ServePages(ctx, shop, rest);
-        else if (rest.StartsWith("_/")) await ServeDesign(ctx, shop, rest[2..]);
-        else if (ShopReader.IsImage(rest)) await ServeFile(ctx, shop, rest);
-        else await ServeShop(ctx, shop, rest, origin);
+        if (moved) { res.Redirect(root + Encoded(rest) + req.QueryString); return true; }
+
+        if (shop.Data is not null && rest.StartsWith("_/")) { await ServeDesign(ctx, shop, rest[2..]); return true; }
+        if (shop.Data is not null && ShopReader.IsImage(rest)) { await ServeFile(ctx, shop, rest); return true; }
+        // The editor shows this page beside its form, also when visitors can't see it.
+        var edit = req.Query.ContainsKey("edit") && shop.Data is not null && (await ctx.AuthenticateAsync()).Principal is { } who && Access.MayEdit(who, shop.Slug);
+        if (shop.Shop.Paused && !edit) await ServePaused(ctx, shop);
+        else if (shop.Data is null) await ServePages(ctx, shop, root, rest);
+        else if (!edit && root != "/" && shop.Shop.Domain is { } domain && domains.Ready(domain)) res.Redirect($"https://{domain}/{Encoded(rest)}{req.QueryString}");
+        else if (root == "/" && rest is "robots.txt" or "sitemap.xml") await ServeForRobots(ctx, shop, rest, origin);
+        else await ServeShop(ctx, shop, root, rest, origin, edit);
         return true;
     }
 
+    static string Encoded(string path) => new PathString("/" + path).ToUriComponent()[1..];
+    static string Encoded(Photo photo) => string.Join('/', photo.Src.Split('/').Select(Uri.EscapeDataString));
+
+    async Task ServePaused(HttpContext ctx, LiveShop shop)
+    {
+        var info = shop.Shop.Info;
+        var fields = new Dictionary<string, string>
+        {
+            ["vars"] = shop.Variables.Length > 0 ? shop.Variables : Colours.Variables(null, null, "clean"), ["name"] = E(info.Name),
+            ["whatsapp"] = info.WhatsApp is null ? "" : $"<a href=\"https://wa.me/{info.WhatsApp}\">WhatsApp</a>",
+            ["instagram"] = info.Instagram is null ? "" : $"<a href=\"https://www.instagram.com/{E(info.Instagram)}/\">Instagram</a>",
+        };
+        ctx.Response.StatusCode = 503;
+        ctx.Response.Headers.RetryAfter = "86400";
+        ctx.Response.Headers.CacheControl = "no-store";
+        await Write(ctx, Fill(design.Text("paused.html"), fields), "text/html; charset=utf-8");
+    }
+
+    async Task TakeOrder(HttpContext ctx, LiveShop shop, string origin)
+    {
+        var from = ctx.Request.Headers.Origin.ToString();
+        if (from.Length > 0 && !from.Equals(origin, StringComparison.OrdinalIgnoreCase) || ctx.Request.ContentLength is null or > 30_000) { ctx.Response.StatusCode = 400; return; }
+        try
+        {
+            using var json = await JsonDocument.ParseAsync(ctx.Request.Body, default, ctx.RequestAborted);
+            var known = (await ctx.AuthenticateAsync()).Succeeded;
+            ctx.Response.StatusCode = orders.Add(shop, json.RootElement, ctx.Connection.RemoteIpAddress?.ToString() ?? "", known);
+        }
+        catch (JsonException) { ctx.Response.StatusCode = 400; }
+    }
+
+    // Only on a client's own domain, for a real website: Google finds every product through the site map.
+    static async Task ServeForRobots(HttpContext ctx, LiveShop shop, string name, string origin)
+    {
+        if (!shop.Shop.Real) { await NotFound(ctx); return; }
+        ctx.Response.Headers.CacheControl = "public, max-age=3600";
+        if (name == "robots.txt") { await Write(ctx, $"User-agent: *\nDisallow: /admin\nSitemap: {origin}/sitemap.xml\n", "text/plain; charset=utf-8"); return; }
+        var pages = new[] { "", "shop" }.Concat(shop.Data!.Products.Select(p => "p/" + p.Id));
+        await Write(ctx, $"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{string.Concat(pages.Select(p => $"<url><loc>{E(origin)}/{p}</loc><lastmod>{shop.Shop.Changed.UtcDateTime:yyyy-MM-dd}</lastmod></url>\n"))}</urlset>", "application/xml");
+    }
+
     // ---- Shops made of ready-made pages ----
-    async Task ServePages(HttpContext ctx, LiveShop shop, string rest)
+    async Task ServePages(HttpContext ctx, LiveShop shop, string root, string rest)
     {
         if (rest.Length == 0 || rest.EndsWith('/')) rest += "index.html";
         else if (Inside(shop.Root, rest) is { } folder && Directory.Exists(folder))
         {
-            ctx.Response.Redirect($"/{shop.Slug}/{new PathString("/" + rest).ToUriComponent()[1..]}/{ctx.Request.QueryString}");
+            ctx.Response.Redirect($"{root}{Encoded(rest)}/{ctx.Request.QueryString}");
             return;
         }
         else if (!Path.HasExtension(rest)) rest += ".html";
@@ -124,9 +179,8 @@ sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits)
         if (name == "icon.svg")
         {
             var letter = E(shop.Data!.Name[..1].ToUpperInvariant());
-            string Colour(string key) => Regex.Match(shop.Variables, $"--{key}:(#[0-9a-f]+)").Groups[1].Value;
             ctx.Response.Headers.CacheControl = "public, max-age=3600";
-            await Write(ctx, $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"{Colour("main")}\"/><text x=\"32\" y=\"45\" text-anchor=\"middle\" font-family=\"Arial,sans-serif\" font-weight=\"700\" font-size=\"38\" fill=\"{Colour("on-main")}\">{letter}</text></svg>", "image/svg+xml");
+            await Write(ctx, $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"{Colour(shop, "main")}\"/><text x=\"32\" y=\"45\" text-anchor=\"middle\" font-family=\"Arial,sans-serif\" font-weight=\"700\" font-size=\"38\" fill=\"{Colour(shop, "on-main")}\">{letter}</text></svg>", "image/svg+xml");
             return;
         }
         if (name.EndsWith(".html") || design.Get(name) is not { } asset) { await NotFound(ctx); return; }
@@ -143,9 +197,10 @@ sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits)
         if (!HttpMethods.IsHead(ctx.Request.Method)) await ctx.Response.Body.WriteAsync(body);
     }
 
-    async Task ServeShop(HttpContext ctx, LiveShop shop, string rest, string origin)
+    async Task ServeShop(HttpContext ctx, LiveShop shop, string root, string rest, string origin, bool edit)
     {
         var d = shop.Data!;
+        var real = shop.Shop.Real;
         var product = rest.StartsWith("p/") ? Array.Find(d.Products, p => p.Id == rest[2..]) : null;
         var known = product is not null || rest is "" or "shop" or "saved";
         // The title, text and photo that WhatsApp and Instagram show when someone shares the link.
@@ -153,21 +208,52 @@ sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits)
         var title = product is not null ? $"{product.Name} | {d.Name}" : rest == "" && d.Sells is not null ? $"{d.Name} | {d.Sells}{place}" : d.Name;
         var text = product?.Text ?? d.Tagline ?? d.About ?? (d.Sells is null ? d.Name : $"{d.Sells}{place}");
         if (text.Length > 200) text = text[..197].TrimEnd() + "…";
-        var photo = product?.Photos[0].Src ?? d.Hero?.Src ?? d.Products.FirstOrDefault()?.Photos[0].Src ?? d.Logo;
-        var root = $"/{shop.Slug}/";
-        var background = Regex.Match(shop.Variables, "--bg:(#[0-9a-f]+)").Groups[1].Value;
-        var contact = d.WhatsApp is not null ? $"<a href=\"https://wa.me/{d.WhatsApp}\">WhatsApp</a>" : d.Instagram is not null ? $"<a href=\"https://www.instagram.com/{E(d.Instagram)}/\">Instagram</a>" : "";
-        string V(string file) => $"{root}_/{file}?v={design.Get(file)!.Version}";
+        var photo = product?.Photos[0] ?? d.Hero ?? d.Products.FirstOrDefault()?.Photos[0] ?? d.Logo;
+        // A website with its own domain has one main address, also while it is still reachable at the old one.
+        var home = shop.Shop.Domain is { } domain && domains.Ready(domain) ? $"https://{domain}/" : origin + root;
+        var url = home + (known ? rest : "");
+        var contact = d.Whatsapp is not null ? $"<a href=\"https://wa.me/{d.Whatsapp}\">WhatsApp</a>" : d.Instagram is not null ? $"<a href=\"https://www.instagram.com/{E(d.Instagram)}/\">Instagram</a>" : "";
         var fields = new Dictionary<string, string>
         {
-            ["look"] = d.Look, ["base"] = root, ["version"] = shop.Version, ["vars"] = shop.Variables, ["bg"] = background,
-            ["title"] = E(title), ["name"] = E(d.Name), ["text"] = E(text), ["url"] = E(origin + root + (known ? rest : "")),
-            ["image"] = photo is null ? "" : $"<meta property=\"og:image\" content=\"{E(origin + root + string.Join('/', photo.Split('/').Select(Uri.EscapeDataString)))}\">",
-            ["css"] = V("shop.css"), ["style"] = V(d.Look + ".css"), ["js"] = V("shop.js"), ["contact"] = contact, ["data"] = shop.Json,
+            ["look"] = d.Look, ["base"] = root, ["version"] = shop.Version, ["vars"] = shop.Variables, ["bg"] = Colour(shop, "bg"), ["mode"] = (real ? " data-real" : "") + (edit ? " data-edit" : ""),
+            ["title"] = E(title), ["name"] = E(d.Name), ["text"] = E(text), ["url"] = E(url),
+            ["robots"] = real ? $"<link rel=\"canonical\" href=\"{E(url)}\">" : "<meta name=\"robots\" content=\"noindex\">",
+            ["image"] = photo is null ? "" : $"<meta property=\"og:image\" content=\"{E(home + Encoded(photo))}\">",
+            ["css"] = Style(root, "shop"), ["style"] = Style(root, d.Look), ["js"] = Address(root, "shop.js"), ["contact"] = contact, ["data"] = shop.Json,
+            ["edit"] = edit ? $"<script src=\"{Address(root, "edit.js")}\" defer></script>\n" : "",
+            ["facts"] = real && known ? $"<script type=\"application/ld+json\">{Facts(d, product, home).ToJsonString(ShopJson.Page)}</script>\n" : "",
         };
         if (known) await visits.Count(ctx, shop.Slug); else ctx.Response.StatusCode = 404;
-        ctx.Response.Headers.CacheControl = "no-cache";
-        await Write(ctx, Regex.Replace(design.Template, @"\{\{(\w+)\}\}", m => fields.GetValueOrDefault(m.Groups[1].Value, "")), "text/html; charset=utf-8");
+        ctx.Response.Headers.CacheControl = edit ? "no-store" : "no-cache";
+        await Write(ctx, Fill(design.Text("page.html"), fields), "text/html; charset=utf-8");
+    }
+
+    string Address(string root, string file) => $"{root}_/{file}?v={design.Get(file)!.Version}";
+    public string Style(string root, string look) => Address(root, look + ".css");
+    static string Colour(LiveShop shop, string key) => Regex.Match(shop.Variables, $"--{key}:(#[0-9a-f]+)").Groups[1].Value;
+    static string Fill(string template, Dictionary<string, string> fields) => Regex.Replace(template, @"\{\{(\w+)\}\}", m => fields.GetValueOrDefault(m.Groups[1].Value, ""));
+
+    // What Google shows beside a search result: the shop, or the price of a product and whether it is available.
+    static JsonObject Facts(ShopData d, Product? p, string home)
+    {
+        if (p is null)
+            return new()
+            {
+                ["@context"] = "https://schema.org", ["@type"] = "Store", ["name"] = d.Name, ["url"] = home, ["description"] = d.About ?? d.Tagline,
+                ["image"] = (d.Hero ?? d.Logo ?? d.Products.FirstOrDefault()?.Photos[0]) is { } photo ? home + Encoded(photo) : null, ["telephone"] = d.Phone ?? (d.Whatsapp is null ? null : "+" + d.Whatsapp),
+                ["address"] = d.City is null && d.Address is null ? null : new JsonObject { ["@type"] = "PostalAddress", ["streetAddress"] = d.Address, ["addressLocality"] = d.City },
+                ["sameAs"] = new JsonArray([.. new[] { d.Instagram is null ? null : $"https://www.instagram.com/{d.Instagram}/", d.Facebook, d.Tiktok is null ? null : $"https://www.tiktok.com/@{d.Tiktok}" }.OfType<string>().Select(l => (JsonNode)l)]),
+            };
+        return new()
+        {
+            ["@context"] = "https://schema.org", ["@type"] = "Product", ["name"] = p.Name, ["description"] = p.Text, ["sku"] = p.Id,
+            ["image"] = new JsonArray([.. p.Photos.Select(f => (JsonNode)(home + Encoded(f)))]), ["brand"] = new JsonObject { ["@type"] = "Brand", ["name"] = d.Name },
+            ["offers"] = p.Price is null ? null : new JsonObject
+            {
+                ["@type"] = "Offer", ["url"] = $"{home}p/{p.Id}", ["price"] = p.Price, ["priceCurrency"] = d.Currency,
+                ["availability"] = p.SoldOut is true ? "https://schema.org/OutOfStock" : "https://schema.org/InStock",
+            },
+        };
     }
 
     static async Task Write(HttpContext ctx, string text, string type)
