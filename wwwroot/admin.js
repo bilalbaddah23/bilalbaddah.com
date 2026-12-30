@@ -83,8 +83,8 @@ async function showShops() {
   await loadShops();
   if (route() !== 'shops') return;
   drawTools(); drawList(); drawJob();
-  job = await api('/import');
-  if (job?.running) followJob(); else { job = null; }
+  job = await api('/import').catch(() => null);
+  if (job?.running) followJob(); else job = null;
 }
 const shown = () => shops.filter(s => (filter === 'all' || s.status === filter) && (!words || `${s.name} ${s.slug} ${s.instagram ?? ''} ${s.city ?? ''} ${s.repo} ${s.notes ?? ''}`.toLowerCase().includes(words)));
 function drawTools() {
@@ -243,7 +243,7 @@ async function deleteOld() {
 // ---- Settings ----
 async function showSettings() {
   if (!shops.length) await loadShops();
-  const example = shops.find(s => s.whatsApp) ?? shops[0];
+  if (route() !== 'settings') return;
   main.innerHTML = h`<h1>Settings</h1>
     <form id="template" class="card"><h2>Your message</h2><label for="text">The text for new shops</label><textarea id="text" name="text" rows="13" maxlength="4000">${template ?? standard}</textarea>
       <p class="hint">These words are filled in for each shop: {name}, {link}, {app} (WhatsApp or Instagram), {domain} (an example address), {personal} (the sentence ChatGPT wrote about the shop) and {demo} (says that some prices are examples).</p>
@@ -253,7 +253,7 @@ async function showSettings() {
       <label>New password<input name="next" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
       <p class="hint">At least 10 characters. Other devices are signed out.</p><button class="btn main">Change password</button></form>
     <section class="card"><h2>Security certificate</h2><p id="certificate">Checking…</p></section>`;
-  const { until } = await api('/certificate');
+  const { until } = await api('/certificate').catch(() => ({}));
   const el = $('#certificate');
   if (!el) return;
   const days = until && Math.floor((new Date(until) - Date.now()) / 864e5);
@@ -273,10 +273,12 @@ let user = '';
 const pages = { shops: showShops, old: showOld, settings: showSettings };
 const route = () => pages[location.hash.slice(1)] ? location.hash.slice(1) : 'shops';
 async function show() {
+  const page = route();
   clearTimeout(timer);
-  for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + route()) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-  try { await pages[route()](); }
-  catch (e) { main.innerHTML = h`<p class="bad">${e.message}</p><button class="btn" data-reload>Try again</button>`; }
+  for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  try { await pages[page](); }
+  // You may have opened another page while this one was loading.
+  catch (e) { if (route() === page) main.innerHTML = h`<p class="bad">${e.message}</p><button class="btn" data-reload>Try again</button>`; }
 }
 document.addEventListener('click', e => {
   const el = e.target.closest('button');
