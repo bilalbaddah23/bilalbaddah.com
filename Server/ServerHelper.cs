@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -59,7 +61,9 @@ static class ServerHelper
     {
         var file = args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "helper.json");
         var settings = JsonSerializer.Deserialize<HelperSettings>(File.ReadAllText(file), Files.Json)!;
-        using var single = new Mutex(false, @"Global\WebBloomServerHelper");
+        // Never two at the same time for the same folder.
+        var place = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(settings.Exchange).ToLowerInvariant())));
+        using var single = new Mutex(false, @"Global\WebBloomServerHelper-" + place[..16]);
         try { if (!single.WaitOne(0)) return 0; } catch (AbandonedMutexException) { }
         try { new Worker(settings, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, "log.txt")).Run(); return 0; }
         finally { single.ReleaseMutex(); }
