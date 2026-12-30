@@ -21,7 +21,7 @@ jobs:
       - run: dotnet publish -c Release -o out
         env:
           DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
-      - run: node tests/smoke.mjs out
+      - run: node tests/site.mjs out
       - name: Publish to the release branch
         working-directory: out
         run: |

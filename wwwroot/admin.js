@@ -1,252 +1,330 @@
-import {$,el} from './common.js';
-const groups={
-  Profile:['name','role','intro','about'],
-  Work:'projects',Experience:'experience',Skills:'skills',
-  Education:['education','school','years','coursework','languages'],
-  Contact:['email','github','linkedin']
-};
-const tools={Visibility:showVisibility,Backups:showBackups,Security:showSecurity};
-const labels={
-  intro:'Homepage introduction',about:'About me',name:'Display name',role:'Professional title',
-  education:'Degree',school:'Institution',years:'Dates',coursework:'Relevant coursework',
-  items:'Skills, separated by commas',stack:'Technologies, separated by commas',
-  github:'GitHub URL',linkedin:'LinkedIn URL',link:'Project URL (optional)',art:'Artwork'
-};
-const hints={
-  intro:'Shown under your name at the top of the homepage.',
-  period:'For example: Aug 2026 – Present',
-  stack:'The first three appear on the project card.'
-};
-const long=['intro','about','description','details','summary','coursework','items','languages'];
-const limits={name:70,role:100,intro:350,email:200,github:500,linkedin:500,link:500};
-const form=$('#editor'),save=$('#save'),discard=$('#discard');
-let data,original,version,csrf,priv=true,active='Profile',dirty=false;
+// The WebBloom dashboard: the shops, the old websites on the server, and a few settings.
+const $ = (selector, from = document) => from.querySelector(selector);
+const main = $('main');
 
-function status(text,cls=''){
-  $('.status').textContent=text;$('.status').className='status '+cls;
+// ---- Small helpers ----
+class Html { constructor(text) { this.text = text; } toString() { return this.text; } }
+const piece = v => v == null || v === false || v === true ? '' : v instanceof Html ? v.text : Array.isArray(v) ? v.map(piece).join('') : String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const h = (parts, ...values) => new Html(parts.reduce((all, part, i) => all + piece(values[i - 1]) + part));
+const some = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
+const size = bytes => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+const short = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}K` : String(n);
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+const date = (d, year) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) }).format(d);
+function when(text) {
+  const d = new Date(text), now = new Date(), days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+  return days <= 0 ? `today ${clock.format(d)}` : days === 1 ? `yesterday ${clock.format(d)}` : days < 7 ? `${days} days ago` : date(d, d.getFullYear() !== now.getFullYear());
 }
-function button(label,onClick,cls){
-  const b=el('button',label,cls);b.type='button';b.onclick=onClick;return b;
-}
-async function call(url,options={}){
-  const headers={...options.headers};
-  if(options.method&&options.method!=='GET')headers['X-CSRF-TOKEN']=csrf;
-  const r=await fetch(url,{...options,headers,credentials:'same-origin'});
-  if(r.status===401){
-    status('Your session ended. Your edits are still here: sign in again in a new tab, then come back and save.','error');
-    const link=el('a','Sign in','inline');link.href='/admin/login';link.target='_blank';$('.status').append(' ',link);
-    throw Object.assign(Error('signed out'),{quiet:true});
-  }
-  return r;
-}
-async function message(r,fallback){
-  try{return (await r.json()).error||fallback}catch{return fallback}
-}
-function changed(){
-  dirty=JSON.stringify(data)!==JSON.stringify(original);
-  discard.disabled=save.disabled=!dirty;
-  status(dirty?'Unsaved changes':'All changes saved',dirty?'pending':'');
-}
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}});
 
-function field(obj,key){
-  const label=el('label',labels[key]||key[0].toUpperCase()+key.slice(1));
-  const input=el(key==='art'?'select':long.includes(key)?'textarea':'input');
-  if(key==='art'){
-    for(const [value,title] of [['messages','Waves'],['banking','Stack'],['web','Orbit']])input.add(new Option(title,value));
-  }else{
-    input.maxLength=limits[key]||3000;
-    if(['github','linkedin','link'].includes(key)){input.type='url';input.pattern='https://.+';input.title='Use an https:// address';input.placeholder='https://'}
-    if(key==='email')input.type='email';
-    if(long.includes(key))input.rows=['about','details'].includes(key)?5:3;
-  }
-  input.required=key!=='link';
-  input.value=obj[key];
-  input.oninput=()=>{obj[key]=input.value;input.setCustomValidity('');changed();count()};
-  label.append(input);
-  const meta=el('span','','meta');
-  if(hints[key])meta.append(el('span',hints[key]));
-  const counter=el('span','','count');meta.append(counter);
-  function count(){
-    const n=input.value.length,max=input.maxLength;
-    counter.textContent=max>0&&n>max*.8?`${n}/${max}`:'';
-  }
-  count();label.append(meta);
-  return label;
+let csrf;
+async function api(path, body) {
+  let r;
+  try { r = await fetch('/admin/api' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf }, body: JSON.stringify(body) }); }
+  catch { throw Error('No connection to the server. Check your internet and try again.'); }
+  if (r.status === 401) { location.href = '/admin/login'; throw Error('You are signed out.'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(data.error ?? 'Something went wrong. Try again.');
+  return data;
 }
-function nav(){
-  $('#sections').replaceChildren();
-  for(const name of [...Object.keys(groups),...Object.keys(tools)]){
-    const b=button(name,()=>{display(name);window.scrollTo({top:0,behavior:'instant'})},name===active?'active':'');
-    if(name in tools)b.classList.add('tool');
-    if(name===active)b.setAttribute('aria-current','page');
-    $('#sections').append(b);
-  }
+let hush;
+function toast(text, bad) {
+  const el = $('.toast');
+  el.textContent = text;
+  el.className = `toast on${bad ? ' bad' : ''}`;
+  clearTimeout(hush);
+  hush = setTimeout(() => el.className = 'toast', bad ? 7000 : 3000);
 }
-function display(key){
-  active=key;nav();form.replaceChildren();$('#tool').replaceChildren();
-  const head=el('div','','head');head.append(el('h2',key));form.append(head);
-  if(key in tools){tools[key](head);return}
-  const section=groups[key];
-  if(Array.isArray(section)){
-    const box=el('fieldset');section.forEach(k=>box.append(field(data,k)));form.append(box);return;
-  }
-  const items=data[section];
-  const add=button('Add '+({Work:'project',Skills:'group',Experience:'role'}[key]),()=>{
-    const record=Object.fromEntries(Object.keys(items[0]).map(k=>[k,k==='art'?'messages':'']));
-    items.push(record);changed();display(key);form.lastChild.querySelector('input').focus();
-  },'btn ink');
-  add.disabled=items.length>=30;head.append(add);
-  items.forEach((obj,i)=>{
-    const box=el('fieldset'),bar=el('div','','tools');
-    bar.append(el('strong',(obj.title||obj.company||obj.category||key+' '+(i+1))));
-    for(const [text,offset] of [['Move up',-1],['Move down',1]]){
-      const j=i+offset;
-      if(items[j])bar.append(button(text,()=>{
-        [items[i],items[j]]=[items[j],items[i]];changed();display(key);
-        form.children[j+1].scrollIntoView({block:'center'});
-      }));
-    }
-    if(items.length>1)bar.append(button('Remove',()=>{
-      if(confirm('Remove this entry from the draft?')){items.splice(i,1);changed();display(key)}
-    },'remove'));
-    box.append(bar);Object.keys(obj).forEach(k=>box.append(field(obj,k)));
-    form.append(box);
+// Runs something from a click and shows what went wrong, if anything.
+const attempt = async work => { try { return await work(); } catch (e) { toast(e.message, true); return undefined; } };
+
+// Asks before something is deleted. Answers true or false.
+function ask(title, text, names, button) {
+  const box = document.createElement('dialog');
+  box.innerHTML = h`<form method="dialog"><h2>${title}</h2><p>${text}</p>${names.length > 1 ? h`<div class="names"><ul>${names.map(n => h`<li>${n}</li>`)}</ul></div>` : ''}<div class="row"><button class="btn red" value="yes">${button}</button><button class="btn" value="" autofocus>Cancel</button></div></form>`;
+  document.body.append(box);
+  box.showModal();
+  return new Promise(done => box.addEventListener('close', () => { box.remove(); done(box.returnValue === 'yes'); }));
+}
+
+// ---- Shops ----
+const statuses = { new: 'New', sent: 'Message sent', replied: 'Replied', interested: 'Interested', paid: 'Paid', no: 'Said no' };
+const standard = `Hi {name} team! I'm Bilal, a full-stack engineer 😊 I came across {name} on Instagram. {personal}, so I made you a website demo:
+{link}
+Your customers can browse your pieces on their phone and send you their order on {app} in one tap.
+This is just a demo link{demo}. The real website would get its own domain (like {domain}) and hosting, and I take care of all of that for you. I can also change anything you want: colours, photos, pages. If you like it, we can talk about the price, and I'll keep it simple and affordable. Have a look and tell me what you think! 🙌`;
+let shops = [], template = null, job = null, filter = 'all', words = '', opened = null;
+const picked = new Set();
+const shop = slug => shops.find(s => s.slug === slug);
+
+function messageFor(s) {
+  const fields = {
+    name: s.name, link: `${location.origin}/${s.slug}`, app: s.whatsApp ? 'WhatsApp' : 'Instagram', domain: s.domain ?? s.slug.replaceAll('-', '') + '.com',
+    personal: s.personal?.replace(/[\s.!,]+$/, '') || 'I loved your collection', demo: s.warnings.some(w => w.includes('demo price')) ? ', and prices marked “demo price” are only examples' : '',
+  };
+  return (template ?? standard).replace(/\{(\w+)\}/g, (all, key) => fields[key] ?? all);
+}
+function seen(s) {
+  if (!s.sent || s.status === 'new') return s.visits ? `Opened ${times(s.visits)}, last ${when(s.latest[0])}` : 'Not opened yet';
+  const since = s.latest.filter(t => new Date(t) > new Date(s.sent));
+  return since.length ? `Opened ${since.length >= 40 ? '40+ times' : times(since.length)} since your message, last ${when(since[0])}` : `Not opened since your message (${when(s.sent)})`;
+}
+
+async function loadShops() {
+  const data = await api('/shops');
+  shops = data.shops;
+  template = data.message;
+  for (const slug of picked) if (!shop(slug)) picked.delete(slug);
+}
+async function showShops() {
+  main.innerHTML = h`<h1>Shops</h1>
+    <form id="add" class="add"><label for="repo">Add shops from GitHub</label><div class="row"><input id="repo" name="repo" placeholder="webbloom-shops-01" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="200"><button class="btn main">Add</button></div><div id="job" role="status"></div></form>
+    <div id="tools"></div><ul id="list" class="list"></ul><div id="bulk"></div>`;
+  await loadShops();
+  if (route() !== 'shops') return;
+  drawTools(); drawList(); drawJob();
+  job = await api('/import');
+  if (job?.running) followJob(); else { job = null; }
+}
+const shown = () => shops.filter(s => (filter === 'all' || s.status === filter) && (!words || `${s.name} ${s.slug} ${s.instagram ?? ''} ${s.city ?? ''} ${s.repo} ${s.notes ?? ''}`.toLowerCase().includes(words)));
+function drawTools() {
+  const count = key => key === 'all' ? shops.length : shops.filter(s => s.status === key).length;
+  const repos = [...new Set(shops.map(s => s.repo))];
+  $('#tools').innerHTML = shops.length ? h`<p class="again">Changed something on GitHub? Update ${repos.map((r, i) => h`${i ? ', ' : ''}<button class="link" data-again="${r}">${r}</button>`)}</p>
+    <div class="tools"><input type="search" id="search" placeholder="Search a shop" aria-label="Search a shop" value="${words}"><div class="chips">${['all', ...Object.keys(statuses)].filter(k => k === 'all' || k === filter || count(k)).map(k => h`<button class="chip" data-filter="${k}" aria-pressed="${String(filter === k)}">${statuses[k] ?? 'All'} <b>${count(k)}</b></button>`)}</div></div>` : '';
+}
+function drawList() {
+  const list = shown();
+  $('#list').innerHTML = !shops.length ? h`<li class="empty">No shops yet. When ChatGPT has put a batch on GitHub, write the name of the repository above and press Add.</li>`
+    : !list.length ? h`<li class="empty">No shop matches.</li>` : h`${list.map(row)}`;
+  $('#bulk').innerHTML = picked.size ? h`<div class="bulk"><span>${some(picked.size, 'shop')} selected</span><button class="btn red" data-delete-picked>Delete</button><button class="btn" data-unpick>Cancel</button></div>` : '';
+}
+const row = s => h`<li class="shop" data-slug="${s.slug}">
+  <label class="tick"><input type="checkbox" data-pick ${picked.has(s.slug) ? h`checked` : ''} aria-label="Select ${s.name}"></label>
+  <a class="photo" href="/${s.slug}/" target="_blank" tabindex="-1" aria-hidden="true">${s.photo ? h`<img src="/${s.slug}/${s.photo.split('/').map(encodeURIComponent).join('/')}?v=${s.version}" alt="" loading="lazy">` : ''}</a>
+  <div class="who"><a class="name" href="/${s.slug}/" target="_blank">${s.name}</a>
+    <p>${[s.city, s.products && some(s.products, 'product'), s.followers && `${short(s.followers)} followers`].filter(Boolean).join(', ') || s.repo}</p>
+    <p class="${s.latest.length ? 'seen' : ''}" title="Your own visits don't count while you are signed in here">${s.broken ? h`<b class="bad">The files of this shop are missing. Update it from GitHub.</b>` : seen(s)}</p></div>
+  <select data-status class="status ${s.status}" aria-label="Status of ${s.name}">${Object.entries(statuses).map(([k, v]) => h`<option value="${k}" ${k === s.status ? h`selected` : ''}>${v}</option>`)}</select>
+  <button class="btn" data-write>Message</button>
+  <button class="btn more" data-more aria-expanded="${String(opened === s.slug)}">${opened === s.slug ? 'Less' : 'More'}</button>
+  ${opened === s.slug ? h`<div class="details">
+    ${s.warnings.length ? h`<div><h3>To check</h3><ul>${s.warnings.map(w => h`<li>${w}</li>`)}</ul></div>` : ''}
+    <label>Notes<textarea data-notes rows="3" maxlength="4000" placeholder="For example: call back on Monday, wants a black version">${s.notes ?? ''}</textarea></label>
+    <p class="hint">From ${s.repo}, added ${when(s.added)}${new Date(s.updated) - new Date(s.added) > 60000 ? `, updated ${when(s.updated)}` : ''}.${s.instagram ? h` <a href="https://www.instagram.com/${s.instagram}/" target="_blank" rel="noopener">@${s.instagram}</a>` : ''}${s.phone || s.whatsApp ? ` ${s.phone ?? '+' + s.whatsApp}` : ''}</p>
+    <div class="row"><button class="btn" data-update>Update from GitHub</button><button class="btn red-line" data-delete>Delete</button></div></div>` : ''}</li>`;
+
+async function change(slug, what) {
+  const s = shop(slug), before = { ...s };
+  Object.assign(s, what, what.status === 'sent' ? { sent: new Date().toISOString() } : {});
+  try { await api(`/shops/${slug}`, what); } catch (e) { Object.assign(s, before); throw e; }
+}
+async function remove(slugs) {
+  const names = slugs.map(x => shop(x).name);
+  if (!await ask(slugs.length === 1 ? `Delete ${names[0]}?` : `Delete ${some(slugs.length, 'shop')}?`, `The demo ${slugs.length === 1 ? 'link stops' : 'links stop'} working. The files on GitHub stay, so you can add ${slugs.length === 1 ? 'it' : 'them'} again.`, names, 'Delete')) return;
+  await api('/delete', { slugs });
+  picked.clear();
+  await loadShops();
+  drawTools(); drawList();
+  toast(slugs.length === 1 ? `${names[0]} is deleted` : `${some(slugs.length, 'shop')} deleted`);
+}
+
+function write(s) {
+  const box = document.createElement('dialog');
+  const text = s.message ?? messageFor(s);
+  box.innerHTML = h`<form method="dialog"><h2>Message to ${s.name}</h2><textarea rows="13" aria-label="Message">${text}</textarea>
+    <p class="hint" data-kept ${s.message ? '' : h`hidden`}>This shop has its own text. <button type="button" class="link" data-standard>Use the standard text</button></p>
+    <div class="row">${s.whatsApp ? h`<a class="btn main" data-send="wa" target="_blank" rel="noopener">Open WhatsApp</a>` : ''}${s.instagram ? h`<a class="btn ${s.whatsApp ? '' : 'main'}" data-send="ig" target="_blank" rel="noopener" href="https://ig.me/m/${s.instagram}">Copy and open Instagram</a>` : ''}${s.whatsApp || s.instagram ? '' : h`<button type="button" class="btn main" data-send="copy">Copy</button>`}<button class="btn">Close</button></div>
+    <p class="hint">${s.instagram ? 'Instagram: the text is copied, so press and hold in the chat and choose Paste. ' : ''}The status changes to “${statuses.sent}” by itself.</p></form>`;
+  document.body.append(box);
+  const area = $('textarea', box);
+  box.addEventListener('click', e => {
+    if (e.target.closest('[data-standard]')) { area.value = messageFor(s); e.target.closest('p').hidden = true; return; }
+    const how = e.target.closest('[data-send]')?.dataset.send;
+    if (!how) return;
+    if (how === 'wa') e.target.closest('a').href = `https://wa.me/${s.whatsApp}?text=${encodeURIComponent(area.value)}`;
+    else { area.select(); document.execCommand('copy'); }
+    const own = area.value.trim() === messageFor(s).trim() ? '' : area.value;
+    attempt(async () => {
+      await change(s.slug, { message: own, ...(s.status === 'new' ? { status: 'sent' } : {}) });
+      s.message = own || null;
+      drawTools(); drawList();
+      toast(how === 'copy' ? 'Copied' : `${s.name}: message sent`);
+    });
+    if (how !== 'copy') setTimeout(() => box.close(), 300);
   });
+  box.addEventListener('close', () => box.remove());
+  box.showModal();
+  area.setSelectionRange(0, 0);
+  area.scrollTop = 0;
 }
 
-async function showBackups(){
-  const box=el('fieldset');
-  box.append(el('p','Every save keeps a copy of the previous version (the last 30). Load one into the editor, check it, then press Save changes to publish it.','note'));
-  $('#tool').append(box);
-  try{
-    const r=await call('/admin/api/backups');
-    const list=await r.json();
-    if(!list.length){box.append(el('p','No backups yet. One is created the first time you save.','empty'));return}
-    const table=el('ul','','backups');
-    for(const b of list){
-      const row=el('li');
-      row.append(el('span',new Date(b.saved).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})));
-      row.append(button('Load into editor',async()=>{
-        if(dirty&&!confirm('Replace your unsaved edits with this backup?'))return;
-        const res=await call('/admin/api/backups/'+encodeURIComponent(b.id));
-        if(!res.ok){status('Could not open that backup.','error');return}
-        data=await res.json();display('Profile');changed();
-        status('Backup loaded. Review it, then press Save changes to publish it.','pending');
-      }));
-      table.append(row);
-    }
-    box.append(table);
-  }catch(e){if(!e.quiet)status('Could not load backups.','error')}
+// Adding or updating shops takes a while on the server; this shows how far it is.
+async function start(repo, more = {}) {
+  job = await api('/import', { repo, ...more });
+  await followJob();
 }
-
-function mode(){
-  const pill=$('#mode');
-  pill.textContent=priv?'Private site':'Public site';
-  pill.className='mode '+(priv?'private':'public');
-  pill.title=priv?'Visitors only see the sign-in page':'Everyone can see the portfolio';
-}
-function showVisibility(){
-  const box=el('fieldset'),choices=el('div','','choices');
-  box.append(el('p','Choose who can see bilalbaddah.com. The dashboard always needs your password.','note'));
-  const option=(value,title,text)=>{
-    const label=el('label','','choice'),input=el('input'),body=el('span');
-    input.type='radio';input.name='visibility';input.value=value;input.checked=(value==='private')===priv;
-    body.append(el('strong',title),el('span',text));
-    label.append(input,body);choices.append(label);return input;
-  };
-  option('private','Private','Only you. Visitors and search engines only see the sign-in page.');
-  option('public','Public','Everyone can see the portfolio and CV.');
-  const apply=el('button','Save visibility','btn primary');apply.type='button';
-  apply.onclick=async()=>{
-    const wanted=box.querySelector('input:checked').value==='private';
-    if(!wanted&&!confirm('Make the portfolio visible to everyone?'))return;
-    apply.disabled=true;
-    try{
-      const r=await call('/admin/api/visibility',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({private:wanted})});
-      if(!r.ok)throw Error(await message(r,'Could not change the visibility.'));
-      priv=(await r.json()).private;mode();
-      status(priv?'The site is now private.':'The site is now public.','saved');
-    }catch(err){if(!err.quiet)status(err.message,'error')}
-    apply.disabled=false;
-  };
-  box.append(choices,apply);
-  $('#tool').append(box);
-}
-
-function showSecurity(){
-  const box=el('fieldset'),pw=el('form','','password');
-  box.append(el('p','Change the dashboard password. Other signed-in browsers are signed out.','note'));
-  const make=(text,name,auto)=>{
-    const label=el('label',text),input=el('input');
-    input.type='password';input.name=name;input.autocomplete=auto;input.required=true;input.maxLength=256;
-    if(name!=='current')input.minLength=10;
-    label.append(input);pw.append(label);return input;
-  };
-  const current=make('Current password','current','current-password');
-  const next=make('New password (at least 10 characters)','next','new-password');
-  const again=make('Repeat new password','again','new-password');
-  const submit=el('button','Change password','btn primary');submit.type='submit';pw.append(submit);
-  pw.onsubmit=async e=>{
-    e.preventDefault();e.stopPropagation();
-    again.setCustomValidity(again.value===next.value?'':'The new passwords don’t match.');
-    if(!pw.reportValidity())return;
-    submit.disabled=true;
-    try{
-      const r=await call('/admin/api/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current:current.value,next:next.value})});
-      if(!r.ok)throw Error(await message(r,'Could not change the password.'));
-      pw.reset();await session();status('Password changed.','saved');
-    }catch(err){if(!err.quiet)status(err.message,'error')}
-    submit.disabled=false;
-  };
-  box.append(pw);
-  $('#tool').append(box);
-}
-
-discard.onclick=()=>{
-  if(!confirm('Discard all unsaved changes?'))return;
-  data=structuredClone(original);display(active in tools?'Profile':active);changed();
-};
-form.onsubmit=async e=>{
-  e.preventDefault();
-  if(!dirty)return;
-  const current=active;
-  for(const key of Object.keys(groups)){
-    display(key);
-    for(const input of form.querySelectorAll('[required]')){
-      if(!input.value.trim())input.setCustomValidity('Complete this field.');
-    }
-    if(!form.reportValidity()){status('Check the highlighted field in '+key+'.','error');return}
+async function followJob() {
+  for (drawJob(); job?.running; drawJob()) {
+    await new Promise(done => setTimeout(done, 700));
+    job = await api('/import').catch(() => job);
   }
-  display(current);save.disabled=true;
-  const sent=structuredClone(data);
-  status('Saving…','pending');
-  try{
-    const r=await call('/admin/api/profile',{method:'PUT',headers:{'Content-Type':'application/json','If-Match':version},body:JSON.stringify(sent)});
-    if(!r.ok)throw Error(await message(r,'Save failed. Please try again.'));
-    version='"'+(await r.json()).version+'"';
-    original=sent;changed();
-    if(!dirty)status('Saved. Your changes are live on the site.','saved');
-  }catch(err){save.disabled=false;if(!err.quiet)status(err.message,'error')}
-};
-$('#logout').onclick=async()=>{
-  if(dirty&&!confirm('You have unsaved changes. Log out anyway?'))return;
-  dirty=false;
-  try{await call('/admin/logout',{method:'POST'})}catch{}
-  location.href='/admin/login';
-};
-async function session(){
-  const r=await call('/admin/api/session');
-  if(!r.ok)throw Error('session');
-  const s=await r.json();csrf=s.csrf;
-  $('#who').textContent='Signed in as '+s.user;
-  priv=s.private;mode();
-  return s;
+  await loadShops();
+  if (route() === 'shops') { drawTools(); drawList(); }
 }
-try{
-  await session();
-  const r=await call('/admin/api/profile',{cache:'no-store'});
-  if(!r.ok)throw Error('profile');
-  data=await r.json();version=r.headers.get('ETag');original=structuredClone(data);
-  display(active);changed();
-}catch(e){if(!e.quiet)status('Could not load the dashboard. Refresh to retry.','error')}
+function drawJob() {
+  const box = $('#job');
+  if (!box) return;
+  $('#add .btn').disabled = !!job?.running;
+  const names = list => list.map(x => shop(x)?.name ?? x).join(', ');
+  box.innerHTML = !job ? h`<p class="hint">Adding the same repository again updates its shops.</p>` : job.running ? h`<p class="busy">${job.step}…</p>` : job.error ? h`<p class="bad">${job.error}</p>`
+    : h`<p class="good">${[job.added.length && `${some(job.added.length, 'shop')} added`, job.updated.length && `${some(job.updated.length, 'shop')} updated`].filter(Boolean).join(', ') || 'Nothing new'}.</p>
+      ${job.deleted.length ? h`<p>You deleted ${names(job.deleted)} before, so ${job.deleted.length === 1 ? 'it was' : 'they were'} not added. <button type="button" class="link" data-restore="${job.repo}">Add again</button></p>` : ''}
+      ${job.problems.length ? h`<p class="bad">Not added:</p><ul>${job.problems.map(p => h`<li>${p}</li>`)}</ul>` : ''}`;
+}
+
+// ---- Old websites ----
+const folders = { Backups: 'Copies from old updates', WebBloomStaging: 'Old test copies', 'WebBloom-Dashboard': 'The old dashboard program', 'WebBloom-IIS': 'The old program that made websites' };
+let old = null, last = '', oldWords = '', timer;
+const chosen = new Set();
+async function showOld() {
+  main.innerHTML = h`<h1>Old websites</h1><div id="old"><p class="hint">Loading…</p></div>`;
+  last = '';
+  await loadOld();
+}
+async function loadOld() {
+  clearTimeout(timer);
+  const data = await api('/old').catch(e => { if (!old) throw e; return old; });
+  if (route() !== 'old') return;
+  old = data;
+  const names = new Set([...old.sites.filter(s => !s.keep), ...old.extras].map(s => s.name));
+  for (const name of chosen) if (!names.has(name)) chosen.delete(name);
+  // Draw only after a change, so the page doesn't move while you are ticking boxes.
+  const text = JSON.stringify(old);
+  if (text !== last) { last = text; drawOld(); }
+  timer = setTimeout(() => loadOld().catch(() => {}), old.busy || old.waiting ? 2000 : 20000);
+}
+const matches = s => !oldWords || `${s.name} ${(s.hosts ?? []).join(' ')}`.toLowerCase().includes(oldWords);
+function drawOld() {
+  const box = $('#old');
+  if (!old.ready) { box.innerHTML = h`<p class="empty">Your server doesn't send its list of websites yet. Run the install script on the server once, wait a minute and refresh this page.</p>`; return; }
+  const working = old.busy || old.waiting, failed = old.results.filter(r => !r.ok), done = old.results.filter(r => r.ok), total = [...old.sites, ...old.extras].reduce((n, s) => n + s.size, 0);
+  box.innerHTML = h`${old.asleep ? h`<p class="notice">The delete helper on your server is not running. Run the install script again to repair it.</p>` : ''}
+    ${working ? h`<div class="progress" role="status"><p class="busy">${old.busy ? `Deleting ${old.busy.done + 1} of ${old.busy.total}: ${old.busy.now}` : 'The server starts within a minute…'}</p>${old.busy ? h`<progress max="${old.busy.total}" value="${old.busy.done}"></progress>` : ''}</div>` : ''}
+    ${failed.length ? h`<div class="notice"><b>Not deleted completely:</b><ul>${failed.map(r => h`<li>${r.name}: ${r.text}</li>`)}</ul></div>` : ''}
+    ${done.length && !working ? h`<p class="good">${some(done.length, 'item')} deleted, last ${when(done[0].at)}.</p>` : ''}
+    <p>${some(old.sites.length, 'website')} on your server${old.extras.length ? ` and ${some(old.extras.length, 'other old folder')}` : ''}, ${size(total)}. Tick what you want to delete. Leave the shops that replied to you unticked.</p>
+    <div class="tools"><input type="search" id="old-search" placeholder="Search a website" aria-label="Search a website" value="${oldWords}"><button class="btn" data-all>Select all</button><button class="btn" data-none>Select none</button></div>
+    <ul class="list">${old.sites.map(site)}</ul>
+    ${old.extras.length ? h`<h2>Other old folders</h2><ul class="list">${old.extras.map(site)}</ul>` : ''}<div id="old-bulk"></div>`;
+  drawOldBulk();
+}
+const site = s => h`<li class="site" ${matches(s) ? '' : h`hidden`}><label class="tick"><input type="checkbox" data-old="${s.name}" ${chosen.has(s.name) ? h`checked` : ''} ${s.keep || old.busy || old.waiting ? h`disabled` : ''}><span>${s.name}</span></label>
+  <span>${s.hosts ? s.hosts.slice(0, 2).map((x, i) => h`${i ? ', ' : ''}<a href="https://${x}/" target="_blank" rel="noopener">${x}</a>`) : folders[s.name.split(/[\\/]/).pop()] ?? s.what}</span>
+  <span>${s.created ? date(new Date(s.created), true) : ''}</span><span>${s.keep ?? size(s.size)}</span></li>`;
+function drawOldBulk() {
+  $('#old-bulk').innerHTML = chosen.size && !old.busy && !old.waiting ? h`<div class="bulk"><span>${chosen.size} selected</span><button class="btn red" data-delete-old>Delete ${chosen.size}</button><button class="btn" data-none>Cancel</button></div>` : '';
+}
+function tickAll(on) {
+  for (const s of [...old.sites, ...old.extras]) if (!s.keep && (on ? matches(s) && s.hosts : true)) chosen[on ? 'add' : 'delete'](s.name);
+  document.querySelectorAll('[data-old]').forEach(el => { el.checked = chosen.has(el.dataset.old); });
+  drawOldBulk();
+}
+async function deleteOld() {
+  const names = [...chosen], sites = names.filter(n => old.sites.some(s => s.name === n)).length;
+  if (!await ask(`Delete ${some(names.length, sites === names.length ? 'old website' : sites ? 'item' : 'old folder')} from your server?`, sites ? 'The websites go offline and their files are deleted for ever. Check that nobody on this list replied to you.' : 'The files are deleted for ever.', names, `Delete ${names.length}`)) return;
+  old = await api('/old/delete', { slugs: names });
+  chosen.clear();
+  last = '';
+  await loadOld();
+  scrollTo({ top: 0 });
+}
+
+// ---- Settings ----
+async function showSettings() {
+  if (!shops.length) await loadShops();
+  const example = shops.find(s => s.whatsApp) ?? shops[0];
+  main.innerHTML = h`<h1>Settings</h1>
+    <form id="template" class="card"><h2>Your message</h2><label for="text">The text for new shops</label><textarea id="text" name="text" rows="13" maxlength="4000">${template ?? standard}</textarea>
+      <p class="hint">These words are filled in for each shop: {name}, {link}, {app} (WhatsApp or Instagram), {domain} (an example address), {personal} (the sentence ChatGPT wrote about the shop) and {demo} (says that some prices are examples).</p>
+      <div class="row"><button class="btn main">Save</button><button type="button" class="btn" data-original>Use the original text</button></div></form>
+    <form id="password" class="card"><h2>Password</h2><input type="text" name="username" autocomplete="username" value="${user}" hidden>
+      <label>Current password<input name="current" type="password" autocomplete="current-password" required maxlength="256"></label>
+      <label>New password<input name="next" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
+      <p class="hint">At least 10 characters. Other devices are signed out.</p><button class="btn main">Change password</button></form>
+    <section class="card"><h2>Security certificate</h2><p id="certificate">Checking…</p></section>`;
+  const { until } = await api('/certificate');
+  const el = $('#certificate');
+  if (!el) return;
+  const days = until && Math.floor((new Date(until) - Date.now()) / 864e5);
+  el.innerHTML = !until ? h`Not available here.` : days > 20 ? h`Valid until ${date(new Date(until), true)}. It renews by itself before that day.`
+    : h`<b class="bad">It ends on ${date(new Date(until), true)} and has not renewed by itself.</b> Run this on the server, in PowerShell as administrator:<code>C:\\Tools\\simple-acme\\app\\wacs.exe --setuptaskscheduler</code><code>C:\\Tools\\simple-acme\\app\\wacs.exe --renew</code>`;
+}
+
+async function signOut() {
+  const leave = () => fetch('/admin/logout', { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf } });
+  // After a password change in another tab this page has an old token, so it asks for a new one.
+  if (!(await leave()).ok) { ({ csrf } = await api('/session')); await leave(); }
+  location.href = '/admin/login';
+}
+
+// ---- Everything you can press ----
+let user = '';
+const pages = { shops: showShops, old: showOld, settings: showSettings };
+const route = () => pages[location.hash.slice(1)] ? location.hash.slice(1) : 'shops';
+async function show() {
+  clearTimeout(timer);
+  for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + route()) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  try { await pages[route()](); }
+  catch (e) { main.innerHTML = h`<p class="bad">${e.message}</p><button class="btn" data-reload>Try again</button>`; }
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('button');
+  if (!el || el.closest('dialog')) return;
+  const d = el.dataset, slug = el.closest('[data-slug]')?.dataset.slug;
+  if ('reload' in d) show();
+  else if ('refresh' in d) location.reload();
+  else if (d.filter) { filter = d.filter; drawTools(); drawList(); }
+  else if (d.again) attempt(() => start(d.again));
+  else if (d.restore) attempt(() => start(d.restore, { restore: true }));
+  else if ('write' in d) write(shop(slug));
+  else if ('more' in d) { opened = opened === slug ? null : slug; drawList(); $(`[data-slug="${slug}"] [data-more]`)?.focus(); }
+  else if ('update' in d) { scrollTo({ top: 0 }); attempt(() => start(shop(slug).repo, { only: slug })); }
+  else if ('delete' in d) attempt(() => remove([slug]));
+  else if ('deletePicked' in d) attempt(() => remove([...picked]));
+  else if ('unpick' in d) { picked.clear(); drawList(); }
+  else if ('all' in d) tickAll(true);
+  else if ('none' in d) tickAll(false);
+  else if ('deleteOld' in d) attempt(deleteOld);
+  else if ('original' in d) $('#text').value = standard;
+  else if (el.id === 'logout') attempt(signOut);
+});
+document.addEventListener('change', e => {
+  const el = e.target, d = el.dataset, slug = el.closest('[data-slug]')?.dataset.slug;
+  if ('pick' in d) { picked[el.checked ? 'add' : 'delete'](slug); drawList(); $(`[data-slug="${slug}"] [data-pick]`)?.focus(); }
+  else if ('status' in d) attempt(() => change(slug, { status: el.value })).then(() => { drawTools(); drawList(); });
+  else if ('notes' in d) attempt(async () => { await change(slug, { notes: el.value }); toast('Note saved'); });
+  else if (d.old) { chosen[el.checked ? 'add' : 'delete'](d.old); drawOldBulk(); }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'search') { words = e.target.value.trim().toLowerCase(); drawList(); }
+  if (e.target.id === 'old-search') { oldWords = e.target.value.trim().toLowerCase(); document.querySelectorAll('.site').forEach(li => { const s = [...old.sites, ...old.extras].find(x => x.name === $('[data-old]', li).dataset.old); li.hidden = !matches(s); }); }
+});
+document.addEventListener('submit', e => {
+  const form = e.target;
+  if (form.method === 'dialog') return;
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  if (form.id === 'add') attempt(async () => { await start(data.repo); if (!job.error) form.reset(); });
+  if (form.id === 'template') attempt(async () => { const text = data.text.replaceAll('\r', '').trim(); await api('/message', { text: text === standard ? '' : text }); template = text && text !== standard ? text : null; $('#text').value = template ?? standard; toast('Message saved'); });
+  if (form.id === 'password') attempt(async () => { await api('/password', { current: data.current, next: data.next }); csrf = (await api('/session')).csrf; form.reset(); toast('Password changed'); });
+});
+addEventListener('hashchange', show);
+// Fresh visit numbers when you come back to this tab, unless you are typing.
+addEventListener('focus', () => {
+  if (route() !== 'shops' || !csrf || job?.running || document.querySelector('dialog') || document.activeElement?.matches('textarea,select,input')) return;
+  loadShops().then(() => { drawTools(); drawList(); }).catch(() => {});
+});
+
+try { ({ csrf, user } = await api('/session')); show(); }
+catch (e) { main.innerHTML = h`<p class="bad">${e.message}</p><button class="btn" data-refresh>Try again</button>`; }

@@ -1,0 +1,70 @@
+/* Bold: streetwear, sportswear, shoes, men. The shop name fills the page and the photos open like doors. */
+@font-face{font-family:Wide;src:url(fonts/archivo-wide.woff2) format("woff2");font-weight:700 900;font-stretch:125%;font-display:swap}
+@font-face{font-family:Archivo;src:url(fonts/archivo.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:Alexandria;src:url(fonts/alexandria-ar.woff2) format("woff2");font-weight:300 900;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+200C-200F,U+FB50-FDFF,U+FE70-FEFF}
+html{--title:Wide,Alexandria,"Arial Black",sans-serif;--text:Archivo,Alexandria,Arial,sans-serif;--space:clamp(56px,8vw,116px)}
+h1,h2,.brand,.end-name,.menu-links a{font-weight:850;font-stretch:125%;text-transform:uppercase;letter-spacing:-.035em;line-height:.98}
+[lang=ar] :is(h1,h2,.brand,.end-name,.menu-links a){letter-spacing:0;font-weight:800;line-height:1.2}
+h2{font-size:clamp(1.75rem,4.3vw,3.9rem)}
+.brand{--brand:1.06rem}
+.top{border-block-end:2px solid var(--ink)}
+.links{font-weight:500}
+.btn{font-weight:650}
+.btn.main{background:var(--ink);color:var(--bg)}
+.btn.main:hover{background:var(--main);color:var(--on-main)}
+.price{font-weight:650}
+.words h3{font-weight:500}
+.strip{background:var(--main);color:var(--on-main);font-weight:500}
+
+[data-page=home] .hero{padding:clamp(14px,2vw,26px) 0 0;background:var(--main);color:var(--on-main)}
+.fit{padding:0;margin-inline:var(--pad);line-height:.8;overflow:hidden}
+.fit span{display:block;width:max-content;white-space:nowrap;padding-block:.02em .05em;transform-origin:left bottom;animation:rise .8s cubic-bezier(.16,.8,.2,1) backwards}
+.fit span:nth-child(2){animation-delay:.08s}.fit span:nth-child(3){animation-delay:.16s}
+[lang=ar] .fit{line-height:1.12}
+@keyframes rise{from{transform:translateY(105%)}}
+.hero-line{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:clamp(14px,1.8vw,24px) var(--pad)}
+.hero-line p{font-size:clamp(1.05rem,1.7vw,1.5rem);line-height:1.3;font-weight:500;max-width:26em;text-wrap:balance}
+.btn.on{background:var(--on-main);color:var(--main);flex:none}
+.btn.on:hover{background:var(--ink);color:var(--bg)}
+.rail{display:flex;height:clamp(420px,66svh,760px);overflow:hidden}
+.tile{position:relative;flex:1 1 0;min-width:0;overflow:hidden;transition:flex-grow .7s cubic-bezier(.2,.75,.15,1)}
+.tile img{position:absolute;inset:0;object-position:50% 20%}
+.label{position:absolute;inset:auto auto 0 0;inset-inline-start:0;display:grid;gap:2px;max-width:86%;padding:12px 18px;background:var(--ink);color:var(--bg);transition:transform .4s cubic-bezier(.2,.75,.2,1)}
+.label .price s,.label .price small{color:inherit;opacity:.7}
+.label .price.cut>bdi{color:inherit}
+@media(min-width:900px){.rail:not(:hover) .tile:first-child,.tile:hover,.tile:focus-visible{flex-grow:2.3}
+  .rail:not(:hover) .tile:not(:first-child) .label,.rail:hover .tile:not(:hover) .label{transform:translateY(101%)}}
+@media(max-width:899px){.hero-line{flex-direction:column;align-items:flex-start;gap:16px}
+  .rail{height:auto;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}.tile{flex:0 0 84%;aspect-ratio:4/5;scroll-snap-align:start}}
+
+.card .heart{inset:0 0 auto auto;inset-inline:auto 0;background:none;mix-blend-mode:normal;color:var(--ink)}
+.card .heart,.card .quick{width:44px;height:44px;background:var(--bg)}
+.card .quick{inset-inline-end:0;margin-block-start:-44px;background:var(--ink);color:var(--bg)}
+.card .quick:hover{background:var(--main);color:var(--on-main)}
+.card>.tag{inset-block-start:0;inset-inline-start:0;padding:6px 12px}
+
+.types h2{margin-block-end:clamp(18px,2.4vw,32px)}
+.types ul{margin-inline:calc(var(--pad)*-1);border-block-start:2px solid var(--ink)}
+.types li{border-block-end:2px solid var(--ink)}
+.types a{display:grid;grid-template-columns:1fr auto clamp(72px,15vw,210px);grid-template-rows:minmax(0,1fr);align-items:center;overflow:hidden;gap:clamp(14px,3vw,44px);padding-inline-start:var(--pad);height:clamp(84px,13vw,170px);transition:background-color .3s,color .3s,padding .45s cubic-bezier(.2,.75,.2,1)}
+.types a img{grid-column:3;grid-row:1}
+.types span{grid-row:1;min-width:0;font:850 min(clamp(1.55rem,6vw,5.6rem),(88vw - 170px)/(var(--word)*.86))/1 var(--title);font-stretch:125%;text-transform:uppercase;letter-spacing:-.04em}
+[lang=ar] .types span{letter-spacing:0}
+.types small{grid-row:1;font-size:clamp(.85rem,1.2vw,1.05rem)}
+@media(hover:hover){.types a:hover{background:var(--main);color:var(--on-main);padding-inline-start:calc(var(--pad) + 22px)}}
+
+.facts>div{border-block-start:2px solid var(--ink);padding-block-start:18px}
+.facts h3,.info h3{font-weight:650;margin-block:10px 2px}
+.info h3{margin-block-start:0}
+[data-page=home] .contact-us{margin-block-start:var(--space);padding-block:clamp(56px,7vw,104px);background:var(--ink);color:var(--bg)}
+.contact-us h2{margin-block-end:.5em}
+.about p{font-size:clamp(1.15rem,1.7vw,1.5rem);line-height:1.45}
+.contact-us .info p{color:inherit;opacity:.78}
+.contact-us .contact{border-color:color-mix(in oklab,var(--bg) 36%,var(--ink))}
+.contact-us .contact:hover{background:var(--bg);color:var(--ink)}
+[data-page=home]+.end{margin-block-start:0}
+.end{background:var(--main);color:var(--on-main)}
+.end-name{font-size:clamp(1.8rem,6.4vw,6rem)}
+.collection h1,.buy h1{font-size:clamp(2rem,5.4vw,4.8rem)}
+.buy h1{font-size:clamp(1.7rem,3vw,2.9rem);line-height:1.02}
+dialog.bottom{border-radius:0}
