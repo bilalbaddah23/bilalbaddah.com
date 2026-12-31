@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 
 // Two command-line modes besides the website itself:
 //   --set-admin [username]   creates or resets the dashboard account
@@ -60,6 +61,7 @@ foreach (var (name, time) in new[] { (SecondStep.Code, TimeSpan.FromMinutes(10))
         o.ExpireTimeSpan = time;
         o.SlidingExpiration = false;
     });
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.AllowDuplicateProperties = false);
 builder.Services.AddAuthorization(o => o.AddPolicy(Access.Owner, p => p.RequireClaim("role", Access.Owner)));
 builder.Services.AddAntiforgery(o =>
 {
@@ -98,7 +100,9 @@ var health = app.Services.GetRequiredService<Health>();
 var second = app.Services.GetRequiredService<SecondStep>();
 var signInPage = app.Services.GetRequiredService<SignInPage>();
 var wrongPasswords = new Attempts(10, TimeSpan.FromMinutes(15));    // from one address
+var strangers = new Attempts(app.Configuration.GetValue("SignIn:Strangers", 1000), TimeSpan.FromDays(1));    // for one account, from everywhere together (see the sign-in)
 var wrongCodes = new Attempts(30, TimeSpan.FromDays(1));            // from everywhere together: who types a code knows the password
+var checking = new SemaphoreSlim(Math.Max(1, Environment.ProcessorCount / 2));
 admins.OnError = e => log.LogError(e, "Cannot read the dashboard account {Path}", admins.FilePath);
 if (admins.Load() is null) log.LogWarning("No usable dashboard account in {Path} ({Problem})", admins.FilePath, admins.Problem);
 
@@ -108,11 +112,13 @@ IResult Page(string name, int status = 200) =>
 app.Use(async (ctx, next) =>
 {
     var h = ctx.Response.Headers;
-    h.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    // The shops have the same address, so 'self' would let their files into the dashboard too.
+    var own = $"{ctx.Request.Scheme}://{ctx.Request.Host}/admin/";
+    h.ContentSecurityPolicy = $"default-src 'none'; script-src {own}; style-src {own}; connect-src {own}; font-src 'self'; img-src 'self' data: blob:; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
     h.XContentTypeOptions = "nosniff";
     h["Referrer-Policy"] = "strict-origin-when-cross-origin";
     h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
-    h["Cross-Origin-Opener-Policy"] = "same-origin";
+    h["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups";    // not the same as for shops with their own scripts, see ShopSite.cs
     var admin = ctx.Request.Path.StartsWithSegments("/admin");
     if (admin) h["X-Robots-Tag"] = "noindex, nofollow";
     ctx.Response.OnStarting(() =>
@@ -136,7 +142,7 @@ app.Use(async (ctx, next) =>
     if (!path.StartsWith(prefix, StringComparison.Ordinal)) { await next(); return; }
     var token = path[prefix.Length..];
     var file = Path.Combine(root, ".well-known", "acme-challenge", token);
-    if (Regex.IsMatch(token, "^[A-Za-z0-9_-]{8,200}$") && File.Exists(file))
+    if (Regex.IsMatch(token, @"\A[A-Za-z0-9_-]{8,200}\z") && File.Exists(file))
     {
         ctx.Response.ContentType = "text/plain";
         await ctx.Response.SendFileAsync(file);
@@ -148,7 +154,7 @@ app.Use(async (ctx, next) =>
 app.Use(async (ctx, next) =>
 {
     var host = ctx.Request.Host;
-    if (host.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+    if (host.Host.Equals("www." + Health.Home, StringComparison.OrdinalIgnoreCase) || host.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) && shops.ByHost(host.Host) is not null)
     {
         var port = host.Port is int p ? ":" + p : "";
         ctx.Response.Redirect($"{ctx.Request.Scheme}://{host.Host[4..]}{port}{ctx.Request.PathBase}{ctx.Request.Path}{ctx.Request.QueryString}", permanent: true);
@@ -192,6 +198,11 @@ async Task Refuse(HttpContext ctx, int status, string? message, string username 
 // What both sign-in pages check first. When it answers false, the page is already shown again.
 async Task<bool> MayTry(HttpContext ctx, bool code = false)
 {
+    // Anything else than a small, normal form was not typed into our page.
+    var refused = ctx.Request.ContentLength is null or > 20_000 ? 413 : !ctx.Request.HasFormContentType ? 400 : 0;
+    try { if (refused == 0) await ctx.Request.ReadFormAsync(); }
+    catch (InvalidDataException) { refused = 400; }
+    if (refused != 0) { ctx.Response.StatusCode = refused; return false; }
     if (!SignInPage.Secure(ctx)) { await Refuse(ctx, 403, null, code: code); return false; }
     try { await ctx.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(ctx); }
     catch (AntiforgeryValidationException) { await Refuse(ctx, 400, "The sign-in form expired. Please try again.", code: code); return false; }
@@ -205,6 +216,13 @@ void GoTo(HttpContext ctx, string path)
 {
     ctx.Response.StatusCode = StatusCodes.Status303SeeOther;
     ctx.Response.Headers.Location = path;
+}
+// Leaves a note in this browser: it was signed in before. With "skip" it isn't asked for a code for 30 days.
+Task Remember(HttpContext ctx, ClaimsPrincipal who, bool skip = false)
+{
+    var note = new AuthenticationProperties { IsPersistent = true };
+    note.SetString("skip", skip ? "yes" : null);
+    return ctx.SignInAsync(SecondStep.Device, who, note);
 }
 async Task Enter(HttpContext ctx, ClaimsPrincipal who, string? next)
 {
@@ -228,23 +246,37 @@ app.MapPost("/admin/login", async (HttpContext ctx) =>
     var shop = shops.ByHost(ctx.Request.Host.Host)?.Shop;
     var account = shop is null ? admins.Load() : shop.Login;
     if (shop is null && account?.Matches(username) != true && shops.ByLogin(username) is { } client) (shop, account) = (client, client.Login);
-    // Always run the password hash so a wrong username takes as long as a wrong password.
-    var passwordOk = password.Length <= 256 && (account ?? AdminAccount.Dummy).Verify(password);
-    if (account is null || !passwordOk || !account.Matches(username))
+    if (account?.Matches(username) != true) account = null;
+    // The limit for one address doesn't stop somebody who guesses from thousands of them. So after a thousand wrong
+    // passwords in a day, an account only opens in browsers that were signed in before.
+    var before = await ctx.AuthenticateAsync(SecondStep.Device);
+    var known = account?.Is(before.Principal) == true;
+    if (account is not null && !known && !strangers.Take(account.Stamp)) { await Refuse(ctx, 429, "Too many wrong passwords today. Use a phone or computer where you signed in before, or try again tomorrow.", username); return; }
+    // The password check is slow on purpose. It also runs for a wrong username, so that takes just as long, and never
+    // on all processors at once, so a flood of sign-ins doesn't stop the websites.
+    bool right;
+    await checking.WaitAsync(ctx.RequestAborted);
+    try { right = password.Length <= 256 && (account ?? AdminAccount.Dummy).Verify(password); }
+    finally { checking.Release(); }
+    if (account is null || !right)
     {
         log.LogWarning("Failed dashboard sign-in from {Address}", ctx.Connection.RemoteIpAddress);
         await Refuse(ctx, 401, "Incorrect username or password.", username);
         return;
     }
     wrongPasswords.GiveBack(Attempts.From(ctx));
+    if (!known) strangers.GiveBack(account.Stamp);
     var who = Who(account, shop?.Slug, password.Length < 10);
+    var skip = known && before.Properties?.GetString("skip") is not null;
     // With the two-step sign-in on, the password only opens the page that asks for the code.
-    if (account.Second is not null && !account.Is((await ctx.AuthenticateAsync(SecondStep.Device)).Principal))
+    if (account.Second is not null && !skip)
     {
         await ctx.SignInAsync(SecondStep.Code, who);
         GoTo(ctx, "/admin/login/code" + (SignInPage.SafeNext(form["next"]) is { } next ? QueryString.Create("next", next) : ""));
+        return;
     }
-    else await Enter(ctx, who, form["next"]);
+    if (!skip) await Remember(ctx, who);
+    await Enter(ctx, who, form["next"]);
 });
 
 // Who typed the right password in the last ten minutes and still has to type the code.
@@ -275,7 +307,7 @@ app.MapPost("/admin/login/code", async (HttpContext ctx) =>
     wrongPasswords.GiveBack(Attempts.From(ctx));
     if (fromApp) wrongCodes.GiveBack(stamp);
     await ctx.SignOutAsync(SecondStep.Code);
-    if (form.ContainsKey("device")) await ctx.SignInAsync(SecondStep.Device, who, new AuthenticationProperties { IsPersistent = true });
+    await Remember(ctx, who, skip: form.ContainsKey("device"));
     await Enter(ctx, who, form["next"]);
 });
 
@@ -295,7 +327,7 @@ app.MapPost("/admin/logout", async (HttpContext ctx, IAntiforgery antiforgery) =
 app.MapMethods("/admin", look, (HttpContext ctx) => Page(Access.IsOwner(ctx.User) ? "admin" : "edit")).RequireAuthorization();
 app.MapGet("/admin/edit/{slug}", (HttpContext ctx, string slug) => Access.MayEdit(ctx.User, slug) ? Page("edit") : Results.Redirect("/admin")).RequireAuthorization();
 
-var signedIn = app.MapGroup("/admin/api").RequireAuthorization();
+var signedIn = app.MapGroup("/admin/api").RequireAuthorization().WithMetadata(new RequestSizeLimitAttribute(5_000_000));
 signedIn.AddEndpointFilter(async (c, next) =>
 {
     var ctx = c.HttpContext;
@@ -308,7 +340,7 @@ signedIn.AddEndpointFilter(async (c, next) =>
         catch (AntiforgeryValidationException) { return Results.Json(new { error = "Your session changed. Refresh the page.", renew = true }, statusCode: 400); }
     }
     try { return await next(c); }
-    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    catch (Exception e) when (e is IOException and not BadHttpRequestException or UnauthorizedAccessException)
     {
         log.LogError(e, "Cannot save a change from the dashboard");
         return Api.Problem(!Access.IsOwner(ctx.User) ? "Something is wrong on the server. Please tell the person who made your website."
@@ -321,7 +353,7 @@ signedIn.AddEndpointFilter(async (c, next) =>
 signedIn.MapGet("/session", (HttpContext ctx, IAntiforgery antiforgery) => Results.Json(new
 {
     user = ctx.User.Identity?.Name, shop = Access.ShopOf(ctx.User), weak = ctx.User.HasClaim(c => c.Type == "weak"), csrf = antiforgery.GetAndStoreTokens(ctx).RequestToken,
-    backupCodes = Access.IsOwner(ctx.User) ? second.Of(admins.Load())?.Backup.Length : null, wrongCodes = wrongCodes.Count(ctx.User.FindFirstValue("stamp") ?? ""), time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+    backupCodes = Access.IsOwner(ctx.User) ? second.Of(admins.Load())?.Backup.Length : null, wrongCodes = wrongCodes.Count(ctx.User.FindFirstValue("stamp") ?? ""), wrongPasswords = strangers.Count(ctx.User.FindFirstValue("stamp") ?? ""), time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
 }));
 
 // Important changes ask for the password once more. Answers what is wrong with it, or nothing.
@@ -345,6 +377,7 @@ signedIn.MapPost("/password", async (HttpContext ctx, PasswordChange body) =>
     var problem = shop is not null ? shops.SetLogin(shop, updated) : admins.Change(now => updated with { Second = now.Second }) is null ? "Something went wrong. Try again." : null;
     if (problem is not null) return Api.Problem(problem);
     await ctx.SignInAsync(Who(updated, shop));
+    await Remember(ctx, Who(updated, shop));
     log.LogInformation("Dashboard password changed by {User}", account.Username);
     return Results.Json(new { ok = true });
 });
@@ -358,6 +391,7 @@ signedIn.MapPost("/two-step", async (HttpContext ctx, TwoStepChange body) =>
     if (next is null && body.Do != "off") return Api.Problem("This code is wrong or too old. Type the one that the app shows now.");
     if (second.Set(next) is not { } updated) return Api.Problem("Something went wrong. Try again.");
     await ctx.SignInAsync(Who(updated, null, body.Password!.Length < 10));
+    await Remember(ctx, Who(updated, null));
     log.LogInformation("Two-step sign-in: {Change}", body.Do);
     return Results.Json(new { codes = next?.Backup });
 }).RequireAuthorization(Access.Owner);

@@ -137,13 +137,15 @@ The website itself can't change IIS or touch other websites on the server. A sma
 ## Security
 
 - The password is stored as a salted PBKDF2-SHA256 hash (600,000 iterations) in `App_Data/admin.json` on the server, never in Git. A new password signs out every other browser.
-- Sign-in works only over HTTPS or from the server itself, with ten attempts per address in 15 minutes.
+- Sign-in works only over HTTPS or from the server itself, with ten attempts per address in 15 minutes. After a thousand wrong passwords in a day, from all addresses together, an account only opens in browsers where somebody signed in to it before. The dashboard warns the owner of such an attack.
 - With the two-step sign-in (RFC 6238), the password alone opens nothing. Every code works once. After thirty wrong codes in a day, from all addresses together, only a backup code works until the next day. The dashboard warns the owner when somebody typed the right password and then wrong codes.
 - The key for the codes and the backup codes are encrypted in `App_Data/admin.json`, with the keys in `App_Data/keys`.
-- Shops share the address with the dashboard, so their pages may only load their own files and can't call the dashboard.
-- A client's sign-in is checked on the server for every request: their own shop, and only the parts that are theirs.
-- Uploaded photos are checked by their content and get a new name.
+- Shops share the address with the dashboard. So their pages may only load their own files, and they can't call the dashboard or open it in a frame or window that they control.
+- Every request to the dashboard is checked on the server. A client only reaches their own shop, and only the parts that are theirs. A change also needs a token that no other website can read.
+- What visitors, clients and shop files contain is always shown as text and never runs. Links that are not normal web links are refused.
+- Uploaded photos are checked by their content and get a new name. An order takes its prices from the shop, not from the browser.
 - Only repositories of `bilalbaddah23` can be added, and only file types a website needs are unpacked.
+- The server helper and simple-acme work with all rights on the server. So the install script lets only Windows and administrators change their folders and the folder of the website. It also installs the newest ASP.NET Core 10, which gets security fixes every month.
 - Forgot the password? Open the site folder on the server and run `dotnet Portfolio.dll --set-admin bilaladmin`.
 
 ## Run it on your computer
@@ -164,7 +166,7 @@ dotnet publish -c Release -o out
 node tests/site.mjs out
 ```
 
-The test needs Node.js 22. It works in a temporary folder with a pretend GitHub, a pretend Windows server and a pretend DNS. `tests/dashboard.mjs` tests the dashboard, `tests/sign-in.mjs` the two-step sign-in, `tests/editing.mjs` everything about editing, clients and domains, and `tests/real.mjs` the real websites, their backups and the check that runs all day. `site.mjs` runs them all at the same time.
+The test needs Node.js 22. It works in a temporary folder with a pretend GitHub, a pretend Windows server and a pretend DNS. `tests/dashboard.mjs` tests the dashboard, `tests/sign-in.mjs` the two-step sign-in, `tests/editing.mjs` everything about editing, clients and domains, `tests/real.mjs` the real websites, their backups and the check that runs all day, and `tests/attacks.mjs` what strangers, clients and bad files could try. `site.mjs` runs them all at the same time.
 
 ## Put it online
 

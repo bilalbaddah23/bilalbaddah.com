@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 
 // Who may do what. The owner may do everything; a client may only edit their own website.
 static class Access
@@ -67,7 +68,7 @@ static class EditorApi
             if (!shop.Editable) return Api.Problem(ShopCatalog.NotHere);
             var (photo, problem) = await shops.AddPhoto(shop, ctx.Request.Body, ctx.RequestAborted);
             return problem is null ? Results.Json(photo, ShopJson.Page) : Api.Problem(problem);
-        });
+        }).WithMetadata(new RequestSizeLimitAttribute(13_000_000));
 
         // The full set of colours for the preview, made from the two chosen ones.
         site.MapGet("/colours", (string? main, string? background, string? look) =>

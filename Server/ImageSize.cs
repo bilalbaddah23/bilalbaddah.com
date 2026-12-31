@@ -6,26 +6,30 @@ static class ImageSize
         try
         {
             using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            Span<byte> h = stackalloc byte[32];
-            if (f.ReadAtLeast(h, 30, false) < 30) return default;
-            if (h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return (Big(h[16..]) << 16 | Big(h[18..]), Big(h[20..]) << 16 | Big(h[22..]));
-            if (h[0] == 'G' && h[1] == 'I' && h[2] == 'F') return (h[6] | h[7] << 8, h[8] | h[9] << 8);
-            if (h[..4].SequenceEqual("RIFF"u8) && h[8..12].SequenceEqual("WEBP"u8))
-                return h[12..16] switch
-                {
-                    [.., (byte)'X'] => (1 + (h[24] | h[25] << 8 | h[26] << 16), 1 + (h[27] | h[28] << 8 | h[29] << 16)),
-                    [.., (byte)'L'] => (1 + ((h[21] | h[22] << 8) & 0x3fff), 1 + ((h[22] >> 6 | h[23] << 2 | h[24] << 10) & 0x3fff)),
-                    _ => ((h[26] | h[27] << 8) & 0x3fff, (h[28] | h[29] << 8) & 0x3fff),
-                };
-            if (h[0] == 0xff && h[1] == 0xd8) return Jpeg(f);
+            return Read(f);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return default;
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return default; }
+    }
+
+    public static (int Width, int Height) Read(Stream f)
+    {
+        Span<byte> h = stackalloc byte[32];
+        if (f.ReadAtLeast(h, 30, false) < 30) return default;
+        if (h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return (Big(h[16..]) << 16 | Big(h[18..]), Big(h[20..]) << 16 | Big(h[22..]));
+        if (h[0] == 'G' && h[1] == 'I' && h[2] == 'F') return (h[6] | h[7] << 8, h[8] | h[9] << 8);
+        if (h[..4].SequenceEqual("RIFF"u8) && h[8..12].SequenceEqual("WEBP"u8))
+            return h[12..16] switch
+            {
+                [.., (byte)'X'] => (1 + (h[24] | h[25] << 8 | h[26] << 16), 1 + (h[27] | h[28] << 8 | h[29] << 16)),
+                [.., (byte)'L'] => (1 + ((h[21] | h[22] << 8) & 0x3fff), 1 + ((h[22] >> 6 | h[23] << 2 | h[24] << 10) & 0x3fff)),
+                _ => ((h[26] | h[27] << 8) & 0x3fff, (h[28] | h[29] << 8) & 0x3fff),
+            };
+        return h[0] == 0xff && h[1] == 0xd8 ? Jpeg(f) : default;
     }
 
     static int Big(ReadOnlySpan<byte> b) => b[0] << 8 | b[1];
 
-    static (int, int) Jpeg(FileStream f)
+    static (int, int) Jpeg(Stream f)
     {
         var turned = false;
         Span<byte> head = stackalloc byte[4];

@@ -50,8 +50,8 @@ async function loadShops() {
 }
 // Only when something is wrong. The server looks at itself every minute.
 function drawWarnings() {
-  const box = $('#warnings'), { wrongCodes } = session, clock = session.backupCodes != null && clockProblem();
-  if (box) box.innerHTML = h`${[...problems, ...clock ? [clock] : []].map(p => h`<p class="notice">${p}</p>`)}${wrongCodes > 4 ? h`<p class="notice">In the last 24 hours, somebody typed your right password and then ${wrongCodes} wrong codes. If that was not you, <a href="#settings">choose a new password</a>.</p>` : ''}${session.weak ? h`<p class="notice">Your password is short, so it is easy to guess. It opens every website here. <a href="#settings">Choose a longer one</a></p>` : ''}`;
+  const box = $('#warnings'), { wrongCodes, wrongPasswords } = session, clock = session.backupCodes != null && clockProblem();
+  if (box) box.innerHTML = h`${[...problems, ...clock ? [clock] : []].map(p => h`<p class="notice">${p}</p>`)}${wrongCodes > 4 ? h`<p class="notice">In the last 24 hours, somebody typed your right password and then ${wrongCodes} wrong codes. If that was not you, <a href="#settings">choose a new password</a>.</p>` : ''}${wrongPasswords > 20 ? h`<p class="notice">In the last 24 hours, somebody typed ${wrongPasswords} wrong passwords for your dashboard. ${session.backupCodes != null ? 'They can’t get in without your phone.' : h`<a href="#settings">Turn on the two-step sign-in</a>, then a password alone opens nothing.`}</p>` : ''}${session.weak ? h`<p class="notice">Your password is short, so it is easy to guess. It opens every website here. <a href="#settings">Choose a longer one</a></p>` : ''}`;
 }
 async function showDemos() {
   main.innerHTML = h`<div class="head"><h1>Demos</h1><button type="button" class="btn" data-new>New demo by hand</button></div><div id="warnings"></div>

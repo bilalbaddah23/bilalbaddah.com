@@ -116,6 +116,7 @@ export async function onStage(port, { repos, sites, hosts, settings }, test) {
     }
     login(username, password, next = '') { return this.fill('/admin/login', { username, password, next }); }
     code(code, more) { return this.fill('/admin/login/code', { code, ...more }); }
+    async leave() { await this.renew(); return this.go('/admin/logout', { method: 'POST', headers: { 'X-CSRF-TOKEN': this.csrf } }); }
     async post(path, body, headers = {}) {
       const r = await this.go('/admin/api' + path, { method: 'POST', body: Buffer.isBuffer(body) ? body : JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': this.csrf, ...headers } });
       return { status: r.status, ...await r.json().catch(() => ({})) };

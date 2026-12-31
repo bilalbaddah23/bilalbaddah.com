@@ -78,7 +78,7 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, downloads, run
   assert.equal(dashboard.status, 200);
   assert.equal(dashboard.headers.get('cache-control'), 'no-store');
   assert.match(dashboard.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  assert.equal(dashboard.headers.get('cross-origin-opener-policy'), 'same-origin');
+  assert.equal(dashboard.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
   assert.equal((await admin.post('/message', { text: 'x' }, { 'X-CSRF-TOKEN': 'forged' })).status, 400);
   assert.equal((await admin.post('/message', { text: 'x' }, { Origin: 'https://evil.example' })).status, 403);
 
@@ -108,7 +108,7 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, downloads, run
   assert.equal(page.status, 200);
   assert.equal(page.headers.get('x-robots-tag'), 'noindex');
   assert.equal(page.headers.get('cross-origin-opener-policy'), null);
-  assert.match(page.headers.get('content-security-policy'), /default-src 'none'; script-src 'self'/);
+  assert.match(page.headers.get('content-security-policy'), /default-src 'none'; script-src \S+\/rose\/_\/; /);
   assert.doesNotMatch(html, /<script>alert|SECRET LINE|rosethorn\.com|98765|\{\{/);
   assert.match(html, /<title>Rose &amp; Thorn &lt;\/script&gt;/);
   const data = JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1]);
@@ -279,7 +279,7 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, downloads, run
   assert.equal((await admin.post('/password', { current: 'Smoke-Test-Pass-1', next: 'Another-Pass-22' })).status, 200);
   assert.equal((await other.go('/admin/api/session')).status, 401);
   admin.csrf = (await admin.get('/session')).csrf;
-  assert.equal((await admin.go('/admin/logout', { method: 'POST', headers: { 'X-CSRF-TOKEN': admin.csrf } })).status, 302);
+  assert.equal((await admin.leave()).status, 302);
   assert.equal((await admin.go('/admin/api/session')).status, 401);
   assert.equal((await admin.login('bilaladmin', 'Another-Pass-22')).status, 303);
 

@@ -184,6 +184,7 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             // Work that was done in the editor is only replaced on purpose, and a client's website never is.
             if (known is { Real: true } || known is { Edited: not null } && !(replace && only == slug)) { job.Kept.Enqueue(slug); continue; }
             if (!restore && only is null && catalog.WasDeleted(job.Repo, slug)) { job.Deleted.Enqueue(slug); continue; }
+            if (Files.Free(catalog.Root) < Files.Reserve) throw new InvalidDataException(Files.Full);
             job.Step = progress.Length > 0 ? progress + "Adding" : $"Adding {slug}";
             var target = catalog.NewFolder(slug);
             var root = Path.Combine(catalog.Root, target);
@@ -191,8 +192,10 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             {
                 var prefix = path.Length == 0 ? "" : path + "/";
                 long left = MaxShop;
+                // For Windows "Rose.jpg" and "rose.jpg" are the same file, so only the first one is used.
+                var there = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var (entry, name) in files.Where(f => f.Path.StartsWith(prefix, StringComparison.Ordinal)))
-                    if (ShopSite.TypeOf(name) is not null) Extract(entry, Path.Combine(root, name[prefix.Length..].Replace('/', Path.DirectorySeparatorChar)), ref left);
+                    if (ShopSite.TypeOf(name) is not null && there.Add(name)) Extract(entry, Path.Combine(root, name[prefix.Length..].Replace('/', Path.DirectorySeparatorChar)), ref left);
                 if (OlderShop.IsProgram(root)) OlderShop.Replace(root);
                 (catalog.Put(slug, job.Repo, path, commit, target, ShopReader.Info(root, slug)) ? job.Added : job.Updated).Enqueue(slug);
             }

@@ -30,6 +30,7 @@ static class Files
 
     // How much room the disk of this folder still has.
     public const string Full = "The server disk is full. Delete old websites, then empty the Recycle Bin on the server.";
+    public const long Reserve = 500_000_000;    // new shops and photos never use the last part: the lists and orders need it
     public static long Free(string path)
     {
         try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace; }

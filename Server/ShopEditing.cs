@@ -55,10 +55,14 @@ sealed partial class ShopCatalog
             if (!shop.Editable) return new(NotHere);
             if (rev is not null && rev != shop.Rev) return new("Someone else saved this website while you were working.", Conflict: true);
             if (data.ValueKind != JsonValueKind.Object) return new("Nothing was sent. Try again.");
+            string text;
+            try { text = data.GetRawText(); }
+            catch (InvalidOperationException) { return new("Nothing was sent. Try again."); }
+            using var clean = ShopJson.Parse(text);
             var root = RootOf(shop);
             var before = File.ReadAllText(Path.Combine(root, "shop.json"));
             // What ChatGPT found out about the shop isn't part of the editor, so it is taken from the file.
-            var next = JsonObject.Create(data)!;
+            var next = JsonObject.Create(clean.RootElement)!;
             next.Remove("research");
             if (Research(before) is { } research) next["research"] = research;
             if (next["name"]?.ToString().Trim() is not { Length: > 0 }) return new("The website needs a name.", "name");
@@ -113,8 +117,12 @@ sealed partial class ShopCatalog
 
     static JsonNode? Research(string json)
     {
-        try { return JsonNode.Parse(json.TrimStart('\uFEFF'), null, new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })?["research"]?.DeepClone(); }
-        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
+        try
+        {
+            using var shop = ShopJson.Parse(json);
+            return shop.RootElement.ValueKind == JsonValueKind.Object && shop.RootElement.TryGetProperty("research", out var research) ? JsonNode.Parse(research.GetRawText()) : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     // A real website never shows an invented price.
@@ -156,7 +164,7 @@ sealed partial class ShopCatalog
         var root = RootOf(shop);
         var file = Path.Combine(History(root), id + ".json");
         if (Time(id) is null || !File.Exists(file)) return null;
-        using var json = JsonDocument.Parse(File.ReadAllText(file).TrimStart('\uFEFF'), new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        using var json = ShopJson.Parse(File.ReadAllText(file));
         return ShopReader.Read(json.RootElement, root).Data;
     }
 
@@ -178,17 +186,17 @@ sealed partial class ShopCatalog
             _ => null,
         };
         if (type is null) return (null, "This is not a photo. Choose a JPG, PNG or WebP file.");
+        memory.Position = 0;
+        var (w, h) = ImageSize.Read(memory);
+        if (w is < 1 or > 12_000 || h is < 1 or > 12_000) return (null, "This photo can't be read. Try another one.");
+        if (Files.Free(Root) < Files.Reserve) return (null, "There is no room on the server for more photos. Please tell the person who made your website.");
         var folder = Path.Combine(RootOf(shop), "photos");
         Directory.CreateDirectory(folder);
         var all = new DirectoryInfo(folder).GetFiles();
         if (all.Length >= 4000 || all.Sum(f => f.Length) > 3_000_000_000) return (null, "This website has too many photos. Delete products you don't sell any more.");
         var name = $"up-{Stamp()}-{Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}{type}";
-        var path = Path.Combine(folder, name);
-        await File.WriteAllBytesAsync(path, bytes, stop);
-        var (w, h) = ImageSize.Read(path);
-        if (w is > 0 and <= 12_000 && h is > 0 and <= 12_000) return (new($"photos/{name}", w, h), null);
-        File.Delete(path);
-        return (null, "This photo can't be read. Try another one.");
+        await File.WriteAllBytesAsync(Path.Combine(folder, name), bytes, stop);
+        return (new($"photos/{name}", w, h), null);
     }
 
     // ---- Demo or real, own domain, sign-in ----

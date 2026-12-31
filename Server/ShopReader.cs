@@ -106,6 +106,11 @@ static class ShopJson
         WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters = { new PhotoAsPath() },
     };
 
+    // Accepts small mistakes. Half of an emoji ("\ud83d" alone, after a text was cut) can't be read as text, so it is left out.
+    public static JsonDocument Parse(string text) => JsonDocument.Parse(
+        Regex.Replace(text.TrimStart('\uFEFF'), @"(\\u[dD][89abAB]\w\w\\u[dD][c-fC-F]\w\w|\\[^u])|\\u[dD][89a-fA-F]\w\w", "$1"),
+        new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+
     // The text of shop.json, in the same form ChatGPT writes it.
     public static string Text(ShopData data, string? research)
     {
@@ -126,8 +131,7 @@ static class ShopReader
     {
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "shop.json")).TrimStart('\uFEFF'),
-                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            using var doc = ShopJson.Parse(File.ReadAllText(Path.Combine(folder, "shop.json")));
             return Read(doc.RootElement, folder);
         }
         catch (JsonException e) { throw new InvalidDataException($"shop.json has a mistake on line {(e.LineNumber ?? 0) + 1}."); }

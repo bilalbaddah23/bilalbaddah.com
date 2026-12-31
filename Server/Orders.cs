@@ -53,7 +53,7 @@ sealed class Orders(string dataDir, ILogger<Orders> log)
     {
         string? Text(JsonElement o, string key, int most) => o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String &&
             Regex.Replace(v.GetString()!, @"[^\S\n]+", " ").Trim() is { Length: > 0 } text ? text.Length > most ? text[..most] : text : null;
-        if (sent.ValueKind != JsonValueKind.Object || Text(sent, "code", 12) is not { } code || !Regex.IsMatch(code, "^[A-Z0-9]{4,8}$")) return 400;
+        if (sent.ValueKind != JsonValueKind.Object || Text(sent, "code", 12) is not { } code || !Regex.IsMatch(code, @"\A[A-Z0-9]{4,8}\z")) return 400;
         if (!sent.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) return 400;
         var data = shop.Data!;
         var order = new Order
@@ -64,7 +64,7 @@ sealed class Orders(string dataDir, ILogger<Orders> log)
         foreach (var item in items.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.Object).Take(60))
         {
             if (Text(item, "id", 80) is not { } id || Array.Find(data.Products, p => p.Id == id) is not { } p) continue;
-            var count = item.TryGetProperty("n", out var n) && n.TryGetInt32(out var number) ? Math.Clamp(number, 1, 99) : 1;
+            var count = item.TryGetProperty("n", out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var number) ? Math.Clamp(number, 1, 99) : 1;
             order.Lines.Add(new(p.Id, p.Name, count, p.Price, p.PriceIsDemo, Text(item, "size", 24), Text(item, "color", 30), p.Photos[0].Src));
         }
         if (order.Lines.Count == 0) return 400;

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -83,7 +84,10 @@ sealed class Attempts(int most, TimeSpan window)
 {
     readonly Dictionary<string, (int Count, DateTime Since)> all = [];
     readonly Lock gate = new();
-    public static string From(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "";
+    // Who a visitor is for the limits. One person can have billions of IPv6 addresses, but the first half is the same.
+    public static string From(HttpContext ctx) => ctx.Connection.RemoteIpAddress is not { } address ? "" : From(address);
+    public static string From(IPAddress address) => address.AddressFamily == AddressFamily.InterNetworkV6 && !address.IsIPv4MappedToIPv6
+        ? Convert.ToHexString(address.GetAddressBytes(), 0, 8) : address.MapToIPv4().ToString();
 
     public bool Take(string who)
     {
@@ -111,7 +115,7 @@ static class AdminSetup
         Console.WriteLine("Dashboard account");
         if (username is null) { Console.Write("Username: "); username = Console.ReadLine(); }
         username = username?.Trim() ?? "";
-        if (!Regex.IsMatch(username, "^[A-Za-z0-9._-]{3,40}$"))
+        if (!Regex.IsMatch(username, @"\A[A-Za-z0-9._-]{3,40}\z"))
         {
             Console.Error.WriteLine("Use 3-40 letters, digits, dots, dashes or underscores for the username.");
             return 2;

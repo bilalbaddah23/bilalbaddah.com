@@ -81,6 +81,8 @@ await onStage(5340, { repos: {}, sites: () => [] }, async ({ folder, run, start,
   const lost = await halfway();
   assert.equal((await lost.code(`${codes[0].slice(0, 5)} ${codes[0].slice(5)}`)).status, 303);
   assert.equal(lost.backupCodes, 7);
+  await lost.leave();
+  await halfway(lost);
   assert.equal((await (await halfway()).code(codes[0])).status, 401);
   assert.equal((await (await halfway()).code([...codes[1]].map(d => '٠١٢٣٤٥٦٧٨٩'[d]).join(''))).status, 303);
   const twins = [await halfway(), await halfway()];
@@ -90,7 +92,7 @@ await onStage(5340, { repos: {}, sites: () => [] }, async ({ folder, run, start,
   const laptop = await halfway(), known = await laptop.code(codes[3], { device: '1' }), cookie = known.headers.getSetCookie().find(c => c.startsWith('bb_device='));
   assert.match(cookie, /path=\/admin\/login; samesite=strict; httponly/i);
   assert.equal(Math.round((new Date(cookie.match(/expires=([^;]+)/i)[1]) - Date.now()) / 864e5), 30);
-  await laptop.go('/admin/logout', { method: 'POST', headers: { 'X-CSRF-TOKEN': laptop.csrf } });
+  await laptop.leave();
   assert.equal((await laptop.login(user, 'wrong')).status, 401, 'the password is still needed');
   assert.equal((await laptop.login(user, pass)).headers.get('location'), '/admin');
   thief.jar.set('bb_admin', laptop.jar.get('bb_device'));

@@ -44,7 +44,7 @@ sealed record LiveShop(Shop Shop, string Root, ShopData? Data, string Variables,
 sealed partial class ShopCatalog
 {
     public static readonly string[] Statuses = ["new", "sent", "replied", "interested", "paid", "no"];
-    static readonly Regex slug = new("^[a-z0-9]+(-[a-z0-9]+)*$");
+    static readonly Regex slug = new(@"\A[a-z0-9]+(-[a-z0-9]+)*\z");
     static readonly HashSet<string> reserved = ["admin", "api", "assets", "app", "bin", "health", "login", "logout", "shop", "shops", "static", "www", "well-known"];
     public static bool GoodName(string name) => name.Length is >= 2 and <= 60 && slug.IsMatch(name) && !reserved.Contains(name);
 

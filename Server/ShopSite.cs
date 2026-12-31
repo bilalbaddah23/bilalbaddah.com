@@ -15,7 +15,7 @@ sealed class ShopDesign(string folder, bool development)
 {
     public sealed record Asset(byte[] Plain, byte[]? Brotli, string Type, string Version, DateTime Changed);
     readonly ConcurrentDictionary<string, Asset> files = new();
-    static readonly Regex safe = new("^(fonts/)?[a-z0-9-]+\\.(css|js|woff2|html)$");
+    static readonly Regex safe = new(@"\A(fonts/)?[a-z0-9-]+\.(css|js|woff2|html)\z");
 
     public Asset? Get(string name)
     {
@@ -72,11 +72,14 @@ sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits, Ord
         }
 
         var origin = $"{req.Scheme}://{req.Host}";
-        // Shops share the address with the dashboard, so their scripts may only talk to their own folder.
+        // Shops share the address with the dashboard, so a page may only use and talk to its own folder.
+        var own = origin + root;
         res.Headers.ContentSecurityPolicy = shop.Data is null
-            ? $"default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:; connect-src {origin}{root}; object-src 'none'; worker-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'self'"
-            : $"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src {origin}{root}order; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
-        res.Headers.Remove("Cross-Origin-Opener-Policy");
+            ? $"default-src 'self' data: blob: https:; script-src {own} 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:; connect-src {own}; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'self'; form-action 'self' https:; frame-ancestors 'self'"
+            : $"default-src 'none'; script-src {own}_/; style-src {own}_/ 'unsafe-inline'; img-src {own} data:; font-src {own}_/; connect-src {own}order; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+        // Ready-made pages have their own scripts. One of them could open a page that has no rules, for example an error
+        // page that Windows makes itself, and use the dashboard from there. So they get no frames and no hold on a new window.
+        if (shop.Data is null) res.Headers["Cross-Origin-Opener-Policy"] = "same-origin"; else res.Headers.Remove("Cross-Origin-Opener-Policy");
         if (!shop.Shop.Real || shop.Shop.Paused) res.Headers["X-Robots-Tag"] = "noindex";
 
         if (HttpMethods.IsPost(req.Method) && rest == "order" && shop.Data is not null && !shop.Shop.Paused) { await TakeOrder(ctx, shop, origin); return true; }
@@ -124,9 +127,10 @@ sealed class ShopSite(ShopCatalog catalog, ShopDesign design, Visits visits, Ord
         if (from.Length > 0 && !from.Equals(origin, StringComparison.OrdinalIgnoreCase) || ctx.Request.ContentLength is null or > 30_000) { ctx.Response.StatusCode = 400; return; }
         try
         {
-            using var json = await JsonDocument.ParseAsync(ctx.Request.Body, default, ctx.RequestAborted);
+            using var body = new StreamReader(ctx.Request.Body);
+            using var json = ShopJson.Parse(await body.ReadToEndAsync(ctx.RequestAborted));
             var known = (await ctx.AuthenticateAsync()).Succeeded;
-            ctx.Response.StatusCode = orders.Add(shop, json.RootElement, ctx.Connection.RemoteIpAddress?.ToString() ?? "", known);
+            ctx.Response.StatusCode = orders.Add(shop, json.RootElement, Attempts.From(ctx), known);
         }
         catch (JsonException) { ctx.Response.StatusCode = 400; }
     }

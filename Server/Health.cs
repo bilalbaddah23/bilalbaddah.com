@@ -14,7 +14,8 @@ sealed class Health(IConfiguration config, IHostEnvironment environment, ShopCat
     public sealed record Problem(string Text, bool Alarm = true);
     sealed record Site(bool Ours, bool RightName, DateTime? Until);
 
-    const string Home = "bilalbaddah.com", Header = "X-WebBloom";
+    public const string Home = "bilalbaddah.com";
+    const string Header = "X-WebBloom";
     // From February 2027 the free certificates last 64 days, and simple-acme renews them after 55 days at the latest.
     // So with fewer days left than this, renewing doesn't work.
     public const int DaysLeft = 7;

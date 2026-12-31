@@ -113,7 +113,8 @@ static class ServerHelper
             }
         }
 
-        string[] Waiting() => Directory.Exists(requests) ? Directory.GetFiles(requests, "*.json") : [];
+        // The website may write in this folder. A link in its place would lead the helper to files that are not requests.
+        string[] Waiting() => new DirectoryInfo(requests) is { Exists: true } folder && !folder.Attributes.HasFlag(FileAttributes.ReparsePoint) ? Directory.GetFiles(requests, "*.json") : [];
 
         static ServerRequest Take(string file)
         {

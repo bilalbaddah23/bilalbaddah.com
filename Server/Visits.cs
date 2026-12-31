@@ -28,6 +28,7 @@ sealed class Visits : IDisposable
     readonly ILogger log;
     readonly Timer timer;
     bool changed;
+    DateTimeOffset cleaned;
 
     public Visits(string dataDir, ILogger<Visits> log)
     {
@@ -52,7 +53,13 @@ sealed class Visits : IDisposable
         var again = seen.TryGetValue(who, out var last) && now - last < window;
         seen[who] = now;
         if (again) return;
-        if (seen.Count > 5000) foreach (var old in seen.Where(p => now - p.Value > window)) seen.TryRemove(old.Key, out _);
+        // Now and then the old ones go. A flood of made-up visitors may not fill the memory.
+        if (seen.Count > 50_000) seen.Clear();
+        else if (seen.Count > 5000 && now - cleaned > TimeSpan.FromMinutes(1))
+        {
+            cleaned = now;
+            foreach (var old in seen.Where(p => now - p.Value > window)) seen.TryRemove(old.Key, out _);
+        }
         lock (gate)
         {
             if (!tallies.TryGetValue(slug, out var tally)) tallies[slug] = tally = new();
