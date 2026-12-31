@@ -72,7 +72,9 @@ sealed class Visits : IDisposable
     }
 
     // Days as people in Lebanon count them.
-    static readonly TimeZoneInfo beirut = TimeZoneInfo.TryFindSystemTimeZoneById("Asia/Beirut", out var zone) ? zone : TimeZoneInfo.Utc;
+    // Older Windows servers only know the second name.
+    static readonly TimeZoneInfo beirut = TimeZoneInfo.TryFindSystemTimeZoneById("Asia/Beirut", out var zone) ||
+        TimeZoneInfo.TryFindSystemTimeZoneById("Middle East Standard Time", out zone) ? zone : TimeZoneInfo.Utc;
     static string Day(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, beirut).ToString("yyyy-MM-dd");
 
     public object Recent(string slug)
