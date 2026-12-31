@@ -73,14 +73,20 @@ const t = (key, values) => (words[lang][key] ?? words.en[key]).replace(/\{(\w+)\
 // The shop's own texts: Arabic when it exists, otherwise English.
 const own = (thing, key) => (lang === 'ar' && thing[key + '_ar']) || thing[key] || '';
 const nameOf = p => own(p, 'name');
+const together = parts => parts.filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
+// A text in the other language keeps its own order: "10 AM to 5 PM" on an Arabic page, not "AM to 5 PM 10".
+const plainly = text => {
+  const arabic = /[\u0600-\u06ff]/.test(text) && (lang === 'ar' || !/[a-z]/i.test(text));
+  return arabic === (lang === 'ar') ? text : h`<span dir="${arabic ? 'rtl' : 'ltr'}">${text}</span>`;
+};
 
 // name: [colour, Arabic name]
 const palette = {
   black: ['#18171b', 'أسود'], white: ['#ffffff', 'أبيض'], 'off white': ['#f5f0e6', 'أوف وايت'], cream: ['#f3e9d2', 'كريمي'], ivory: ['#f6f0dd', 'عاجي'], beige: ['#dcc8a8', 'بيج'], nude: ['#e3bfa6', 'نود'], sand: ['#d8c39c', 'رملي'], camel: ['#c0925c', 'جملي'], tan: ['#c69c6d', 'عسلي'],
-  brown: ['#6b4530', 'بني'], 'dark brown': ['#43291b', 'بني غامق'], 'light brown': ['#a77b58', 'بني فاتح'], chocolate: ['#4d2c1c', 'شوكولا'], taupe: ['#8f8175', 'توب'], grey: ['#8f9095', 'رمادي'], gray: ['#8f9095', 'رمادي'], 'light grey': ['#cfd0d4', 'رمادي فاتح'], 'light gray': ['#cfd0d4', 'رمادي فاتح'], 'dark grey': ['#55575d', 'رمادي غامق'], 'dark gray': ['#55575d', 'رمادي غامق'], charcoal: ['#3b3d43', 'فحمي'],
-  silver: ['#c5c8cd', 'فضي'], gold: ['#d0a84f', 'ذهبي'], 'rose gold': ['#d9a08b', 'ذهبي وردي'], champagne: ['#e5d2b2', 'شامبانيا'], copper: ['#b1673f', 'نحاسي'], navy: ['#1c2848', 'كحلي'], 'navy blue': ['#1c2848', 'كحلي'], blue: ['#2d61b9', 'أزرق'], 'light blue': ['#9fc6e9', 'أزرق فاتح'], 'baby blue': ['#b9dcf3', 'أزرق سماوي'], 'sky blue': ['#8ecbee', 'سماوي'], 'dark blue': ['#1f3564', 'أزرق غامق'], denim: ['#4d6f98', 'جينز'],
-  teal: ['#1e7a7c', 'أزرق مخضر'], turquoise: ['#45bdb8', 'فيروزي'], green: ['#2f7e50', 'أخضر'], 'dark green': ['#1d4a33', 'أخضر غامق'], 'light green': ['#a8d5a2', 'أخضر فاتح'], olive: ['#6c6e3d', 'زيتي'], khaki: ['#a9a076', 'كاكي'], mint: ['#b5e2cf', 'نعناعي'], red: ['#c5272f', 'أحمر'], burgundy: ['#6f1729', 'خمري'], wine: ['#6a1a2f', 'خمري'], maroon: ['#651c22', 'عنابي'],
-  pink: ['#f1a8c0', 'زهري'], 'light pink': ['#f8d0dc', 'زهري فاتح'], 'baby pink': ['#f8d0dc', 'زهري فاتح'], 'hot pink': ['#e8478b', 'فوشيا'], fuchsia: ['#d02c83', 'فوشيا'], rose: ['#da8d98', 'وردي'], mauve: ['#aa849a', 'موف'], purple: ['#6d4194', 'بنفسجي'], lilac: ['#c5acdb', 'ليلكي'], lavender: ['#bfb2e3', 'لافندر'],
+  brown: ['#6b4530', 'بني'], 'dark brown': ['#43291b', 'بني غامق'], 'light brown': ['#a77b58', 'بني فاتح'], chocolate: ['#4d2c1c', 'شوكولا'], mocha: ['#7b5a48', 'موكا'], taupe: ['#8f8175', 'توب'], grey: ['#8f9095', 'رمادي'], gray: ['#8f9095', 'رمادي'], 'light grey': ['#cfd0d4', 'رمادي فاتح'], 'light gray': ['#cfd0d4', 'رمادي فاتح'], 'dark grey': ['#55575d', 'رمادي غامق'], 'dark gray': ['#55575d', 'رمادي غامق'], charcoal: ['#3b3d43', 'فحمي'],
+  silver: ['#c5c8cd', 'فضي'], gold: ['#d0a84f', 'ذهبي'], 'rose gold': ['#d9a08b', 'ذهبي وردي'], champagne: ['#e5d2b2', 'شامبانيا'], copper: ['#b1673f', 'نحاسي'], navy: ['#1c2848', 'كحلي'], 'navy blue': ['#1c2848', 'كحلي'], blue: ['#2d61b9', 'أزرق'], 'light blue': ['#9fc6e9', 'أزرق فاتح'], 'baby blue': ['#b9dcf3', 'أزرق سماوي'], 'sky blue': ['#8ecbee', 'سماوي'], 'dark blue': ['#1f3564', 'أزرق غامق'], denim: ['#4d6f98', 'جينز'], cobalt: ['#1f47b8', 'أزرق كوبالت'], 'royal blue': ['#2746b4', 'أزرق ملكي'], petrol: ['#17505f', 'بترولي'],
+  teal: ['#1e7a7c', 'أزرق مخضر'], turquoise: ['#45bdb8', 'فيروزي'], green: ['#2f7e50', 'أخضر'], 'dark green': ['#1d4a33', 'أخضر غامق'], 'light green': ['#a8d5a2', 'أخضر فاتح'], olive: ['#6c6e3d', 'زيتي'], khaki: ['#a9a076', 'كاكي'], mint: ['#b5e2cf', 'نعناعي'], sage: ['#a3b19b', 'أخضر رمادي'], emerald: ['#0f7a58', 'زمردي'], red: ['#c5272f', 'أحمر'], burgundy: ['#6f1729', 'خمري'], wine: ['#6a1a2f', 'خمري'], maroon: ['#651c22', 'عنابي'], berry: ['#7d1f45', 'توتي'], plum: ['#5c2a4a', 'برقوقي'], rust: ['#a4502b', 'قرميدي'], terracotta: ['#c0653f', 'تراكوتا'],
+  pink: ['#f1a8c0', 'زهري'], 'dusty pink': ['#d8a9ad', 'زهري غباري'], 'dusty rose': ['#c58b8e', 'وردي غباري'], blush: ['#f0c9c4', 'زهري ناعم'], 'light pink': ['#f8d0dc', 'زهري فاتح'], 'baby pink': ['#f8d0dc', 'زهري فاتح'], 'hot pink': ['#e8478b', 'فوشيا'], fuchsia: ['#d02c83', 'فوشيا'], rose: ['#da8d98', 'وردي'], mauve: ['#aa849a', 'موف'], purple: ['#6d4194', 'بنفسجي'], lilac: ['#c5acdb', 'ليلكي'], lavender: ['#bfb2e3', 'لافندر'],
   orange: ['#ea7c2d', 'برتقالي'], coral: ['#f07c67', 'مرجاني'], peach: ['#f8bf9d', 'مشمشي'], yellow: ['#f4d14a', 'أصفر'], mustard: ['#ca9a2f', 'خردلي'], leopard: ['#b98b52', 'نمري'], multicolor: ['', 'متعدد الألوان'], multicolour: ['', 'متعدد الألوان'], multi: ['', 'متعدد الألوان'],
 };
 const shade = name => palette[name.toLowerCase().replace(/-/g, ' ')];
@@ -112,6 +118,8 @@ const money = n => {
   const text = n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
   return { USD: '$' + text, EUR: '€' + text, LBP: text + ' L.L.' }[D.currency] ?? `${text} ${D.currency}`;
 };
+// After an Arabic word the sign would jump behind its number ("75$"): invisible marks keep "$75" together.
+const sumOf = n => lang === 'ar' ? `\u200e${money(n)}\u200e` : money(n);
 const off = p => p.old_price ? Math.round(100 - p.price / p.old_price * 100) : 0;
 const count = n => t(n === 1 ? 'count1' : lang === 'ar' && n === 2 ? 'count2' : lang === 'ar' && (n < 1 || n % 100 > 10 || n % 100 < 3) ? 'countMany' : 'count', { n });
 // The longest word of a big title, so the title can shrink until that word fits (--word in the CSS).
@@ -147,7 +155,7 @@ const chat = text => D.whatsapp ? `https://wa.me/${D.whatsapp}${text ? '?text=' 
 const worth = items => items.reduce((sum, x) => sum + (byId.get(x.id).price ?? 0) * x.n, 0);
 // What delivery costs for this amount. Undefined when the shop didn't say.
 const fee = sum => D.delivery_fee == null ? undefined : D.free_delivery_from != null && sum >= D.free_delivery_from ? 0 : D.delivery_fee;
-const delivery = () => own(D, 'delivery') || (D.delivery_fee == null ? '' : [t('cost', { n: D.delivery_fee ? money(D.delivery_fee) : t('free') }), D.delivery_fee && D.free_delivery_from != null ? t('freeFrom', { n: money(D.free_delivery_from) }) : ''].filter(Boolean).join(lang === 'ar' ? '، ' : ', '));
+const delivery = () => own(D, 'delivery') || (D.delivery_fee == null ? '' : together([t('cost', { n: D.delivery_fee ? sumOf(D.delivery_fee) : t('free') }), D.delivery_fee && D.free_delivery_from != null ? t('freeFrom', { n: sumOf(D.free_delivery_from) }) : '']));
 // The same order keeps the same number, also when someone presses the button twice.
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), n => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[n % 31]).join('');
 const codes = new Map();
@@ -157,7 +165,7 @@ function report(items, code, buyer = {}) {
   if (editing) return;
   fetch(`${base}order`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: buyer.name, phone: buyer.phone, area: buyer.area, note: buyer.note, items }) }).catch(() => {});
 }
-const options = x => [x.size && `${sizeText([x.size])} ${x.size}`, x.color && colorName(x.color)].filter(Boolean).join(', ');
+const options = x => together([x.size && `${sizeText([x.size])} ${x.size}`, x.color && colorName(x.color)]);
 function orderText(items, code, buyer = {}) {
   const line = (x, i) => {
     const p = byId.get(x.id);
@@ -166,7 +174,7 @@ function orderText(items, code, buyer = {}) {
   };
   const sum = worth(items), extra = sum ? fee(sum) : undefined;
   return [t('hi', { name: own(D, 'name') }), ...items.map(line),
-    [extra !== undefined && `${t('delivery')}: ${extra ? money(extra) : t('free')}`, sum && (items.length > 1 || extra) && `${t('total')}: ${money(sum + (extra ?? 0))}`].filter(Boolean).join('\n'),
+    [extra !== undefined && `${t('delivery')}: ${extra ? sumOf(extra) : t('free')}`, sum && (items.length > 1 || extra) && `${t('total')}: ${sumOf(sum + (extra ?? 0))}`].filter(Boolean).join('\n'),
     [t('number', { n: code }), buyer.name && `${t('yourName')}: ${buyer.name}`, buyer.phone && `${t('yourPhone')}: ${buyer.phone}`, buyer.area && `${t('yourArea')}: ${buyer.area}`, buyer.note].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
 }
 async function copy(text) {
@@ -226,7 +234,7 @@ function openBag() {
   <form class="buyer"><label>${t('yourName')}<input name="name" autocomplete="name" maxlength="60" value="${buyer.name ?? ''}"></label><label>${t('yourPhone')}<input name="phone" type="tel" dir="ltr" autocomplete="tel" maxlength="30" value="${buyer.phone ?? ''}"></label>
     <label class="full">${t('yourArea')}<input name="area" autocomplete="address-level2" maxlength="80" value="${buyer.area ?? ''}"></label>
     <label class="full">${t('yourNote')}<textarea name="note" rows="2" maxlength="400">${buyer.note ?? ''}</textarea></label></form>
-  <div class="pay">${extra === undefined ? '' : h`<p class="part"><span>${t('goods')}</span><bdi>${money(sum)}</bdi></p><p class="part"><span>${t('delivery')}${extra && D.free_delivery_from != null ? h` <small>(${t('freeFrom', { n: money(D.free_delivery_from) })})</small>` : ''}</span><bdi>${extra ? money(extra) : t('free')}</bdi></p>`}
+  <div class="pay">${extra === undefined ? '' : h`<p class="part"><span>${t('goods')}</span><bdi>${money(sum)}</bdi></p><p class="part"><span>${t('delivery')}${extra && D.free_delivery_from != null ? h` <small>(${t('freeFrom', { n: sumOf(D.free_delivery_from) })})</small>` : ''}</span><bdi>${extra ? money(extra) : t('free')}</bdi></p>`}
     <p class="sum"><span>${t('total')}</span><strong><bdi>${sum ? money(sum + (extra ?? 0)) : t('ask')}</bdi></strong></p>${unknown && sum ? h`<p class="hint">${t('askNote')}</p>` : ''}${demo ? h`<p class="hint">${t('creditPrices')}</p>` : ''}
     ${chat() ? h`<button class="btn main" data-send>${icon(D.whatsapp ? 'whatsapp' : 'instagram')}${t('send' + place())}</button><p class="hint">${t(D.whatsapp ? 'waNote' : 'igNote')} ${t('kept')}</p>` : ''}</div>`
   : h`<div class="empty"><p>${t('bagEmpty')}</p><a class="btn main" href="${base}shop">${t('shop')}</a></div>`}`);
@@ -290,8 +298,14 @@ const contactLinks = () => [
   D.whatsapp && ['whatsapp', chat(t('hiEmpty', { name: own(D, 'name') })), 'WhatsApp'], D.instagram && ['instagram', `https://www.instagram.com/${D.instagram}/`, '@' + D.instagram],
   D.facebook && ['facebook', D.facebook, 'Facebook'], D.tiktok && ['tiktok', `https://www.tiktok.com/@${D.tiktok}`, 'TikTok'], D.phone && ['phone', `tel:${D.phone.replace(/[^\d+]/g, '')}`, D.phone],
 ].filter(Boolean).map(([key, href, text]) => h`<a class="contact" href="${href}" ${key === 'phone' ? '' : h`target="_blank" rel="noopener"`} ${at(key)}>${icon(key)}<bdi>${text}</bdi></a>`);
+// Many addresses already name the city: "El Mina, Tripoli" or "Saida Souks", but not "near Bank of Beirut".
+const whereIs = () => {
+  const all = own(D, 'address'), same = !!all && all === D.address, city = same ? D.city : own(D, 'city');   // the city in the language of the address
+  const named = [D.city, D.city_ar].some(c => c && all.toLowerCase().split(/[,،]\s*/).some(part => `${part} `.startsWith(`${c.toLowerCase()} `)));
+  return [all, named ? '' : city].filter(Boolean).join(same ? ', ' : '، ');
+};
 const visits = () => [
-  own(D, 'address') || own(D, 'city') ? { key: 'address', icon: 'pin', title: t('address'), text: [own(D, 'address'), own(D, 'city')].filter(Boolean).join(lang === 'ar' ? '، ' : ', '), url: D.map, link: t('map') } : null,
+  whereIs() ? { key: 'address', icon: 'pin', title: t('address'), text: whereIs(), url: D.map, link: t('map') } : null,
   own(D, 'hours') ? { key: 'hours', icon: 'clock', title: t('hours'), text: own(D, 'hours') } : null].filter(Boolean);
 // A shop that is still empty has nothing to show there.
 const contactPart = () => own(D, 'about') || visits().length || contactLinks().length;
@@ -304,8 +318,8 @@ function frame() {
   html.dir = t('dir');
   const brand = h`${D.logo ? h`<img src="${file(D.logo.src)}" alt="" width="40" height="40">` : ''}<span>${own(D, 'name')}</span>`;
   const notice = own(D, 'notice'), strip = notice || delivery();
-  put($('#page'), h`<a class="skip" href="#main">${t('skip')}</a>${strip ? h`<p class="strip" ${at(notice ? 'notice' : 'delivery')}>${notice ? '' : icon('truck')}${strip}</p>` : ''}
-  <header class="top"><button class="tool burger" data-open="menu" aria-label="${t('menu')}">${icon('menu')}</button><a class="brand${own(D, 'name').length > 24 ? ' long longer' : own(D, 'name').length > 13 ? ' long' : ''}" href="${base}">${brand}</a>
+  put($('#page'), h`<a class="skip" href="#main">${t('skip')}</a>${strip ? h`<p class="strip" ${at(notice ? 'notice' : 'delivery')}>${notice ? '' : icon('truck')}${plainly(strip)}</p>` : ''}
+  <header class="top"><button class="tool burger" data-open="menu" aria-label="${t('menu')}">${icon('menu')}</button><a class="brand" href="${base}">${brand}</a>
     <nav class="links"><a href="${base}shop">${t('shop')}</a>${types.slice(0, 5).map(x => h`<a href="${typeLink(x.type)}">${own(x, 'type')}</a>`)}${contactPart() ? h`<a href="${base}#contact">${t('contact')}</a>` : ''}</nav>
     <div class="tools"><button class="tool" data-open="search" aria-label="${t('search')}">${icon('search')}</button>${hasArabic ? h`<button class="tool lang" data-lang aria-label="${t('other')}" lang="${lang === 'ar' ? 'en' : 'ar'}">${t('otherShort')}</button>` : ''}
       <a class="tool to-saved" href="${base}saved" aria-label="${t('saved')}">${icon('heart')}<b data-count="saved" hidden></b></a><button class="tool" data-open="bag" aria-label="${t('bag')}">${icon('bag')}<b data-count="bag" hidden></b></button></div></header>
@@ -315,7 +329,7 @@ function frame() {
 }
 
 // ---- Home ----
-const sells = () => [own(D, 'sells'), own(D, 'city')].filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
+const sells = () => together([own(D, 'sells'), own(D, 'city')]);
 const heroes = {
   // The name fills the width of the page, above photos that open when you point at them.
   bold() {
@@ -353,6 +367,10 @@ function fit() {
     const size = 100 * el.parentElement.clientWidth / el.getBoundingClientRect().width;
     el.style.fontSize = `${Math.min(size * .995, innerHeight * (wide.matches ? .36 : .3))}px`;
   });
+  // The name at the top of a phone: smaller, on two lines and at last without the logo, before anything of it is cut off.
+  const brand = $('.brand'), name = brand.lastElementChild;
+  brand.className = 'brand';
+  for (const step of ['long', 'longer', 'alone']) if (name.scrollWidth > name.clientWidth || name.scrollHeight > name.clientHeight * 1.4) brand.classList.add(step);
 }
 
 const typeRow = () => types.length < 2 ? '' : h`<section class="types" aria-label="${t('types')}"><h2>${t('types')}</h2><ul>${types.slice(0, 8).map(x => h`<li><a href="${typeLink(x.type)}">${photo(typePhoto(x))}<span ${word(own(x, 'type'))}>${own(x, 'type')}</span><small>${count(x.list.length)}</small></a></li>`)}</ul></section>`;
@@ -364,9 +382,9 @@ function home() {
     ${look === 'soft' ? typeRow() : ''}
     ${list.length ? h`<section class="fresh"><div class="head"><h2>${t('fresh')}</h2>${D.products.length > 4 ? h`<a class="more" href="${base}shop">${t('seeAll', { n: D.products.length })}${icon('arrow', 'turn')}</a>` : ''}</div>${shelf(list)}</section>` : D.products.length ? '' : h`<section class="fresh"><p class="soon">${t('soon')}</p></section>`}
     ${look === 'soft' ? '' : typeRow()}
-    ${facts_.length ? h`<section class="facts">${facts_.map(f => h`<div ${at(f.key)}>${icon(f.icon)}<h3>${f.title}</h3><p>${f.text}</p></div>`)}</section>` : ''}
-    ${contactPart() ? h`<section class="contact-us" id="contact" tabindex="-1">${about ? h`<div class="about" ${at('about')}><h2>${t('about')}</h2><p>${about}</p></div>` : ''}
-      ${infos.length || links.length ? h`<div class="visit"><h2>${t('contact')}</h2>${infos.map(f => h`<div class="info" ${at(f.key)}>${icon(f.icon)}<div><h3>${f.title}</h3><p>${f.text}</p>${f.url ? h`<a href="${f.url}" target="_blank" rel="noopener">${f.link}</a>` : ''}</div></div>`)}<div class="contacts">${links}</div></div>` : ''}</section>` : ''}`;
+    ${facts_.length ? h`<section class="facts">${facts_.map(f => h`<div ${at(f.key)}>${icon(f.icon)}<h3>${f.title}</h3><p>${plainly(f.text)}</p></div>`)}</section>` : ''}
+    ${contactPart() ? h`<section class="contact-us" id="contact" tabindex="-1">${about ? h`<div class="about" ${at('about')}><h2>${t('about')}</h2><p>${plainly(about)}</p></div>` : ''}
+      ${infos.length || links.length ? h`<div class="visit"><h2>${t('contact')}</h2>${infos.map(f => h`<div class="info" ${at(f.key)}>${icon(f.icon)}<div><h3>${f.title}</h3><p>${plainly(f.text)}</p>${f.url ? h`<a href="${f.url}" target="_blank" rel="noopener">${f.link}</a>` : ''}</div></div>`)}<div class="contacts">${links}</div></div>` : ''}</section>` : ''}`;
 }
 
 // ---- Collection ----
@@ -393,7 +411,7 @@ function filters(c) {
   const step = high > 5000 ? 10000 : high > 200 ? 10 : 1, top = Math.ceil(high / step) * step, bottom = Math.floor(low / step) * step;
   return h`<form class="filters">${sizes.length > 1 ? h`<fieldset><legend>${sizeText(sizes)}</legend><div class="chips">${sizes.map(s => h`<label class="chip"><input type="checkbox" name="size" value="${s}" ${c.size.includes(s) ? h`checked` : ''}>${s}</label>`)}</div></fieldset>` : ''}
     ${colors.length > 1 ? h`<fieldset><legend>${t('color')}</legend><div class="chips">${colors.map(x => h`<label class="chip"><input type="checkbox" name="color" value="${x}" ${c.color.includes(x.toLowerCase()) ? h`checked` : ''}>${dot(x)}${colorName(x)}</label>`)}</div></fieldset>` : ''}
-    ${top > bottom ? h`<fieldset><legend>${t('price')}</legend><label class="range"><output>${t('upTo', { n: money(c.max || top) })}</output><input type="range" name="max" min="${bottom + step}" max="${top}" step="${step}" value="${c.max || top}" aria-label="${t('price')}"></label></fieldset>` : ''}
+    ${top > bottom ? h`<fieldset><legend>${t('price')}</legend><label class="range"><output>${t('upTo', { n: sumOf(c.max || top) })}</output><input type="range" name="max" min="${bottom + step}" max="${top}" step="${step}" value="${c.max || top}" aria-label="${t('price')}"></label></fieldset>` : ''}
     ${c.pool.some(p => p.old_price) && c.pool.some(p => !p.old_price) ? h`<label class="check"><input type="checkbox" name="sale" ${c.sale ? h`checked` : ''}>${t('sale')}</label>` : ''}
     ${c.active ? h`<button type="button" class="more" data-clear>${t('clear')}</button>` : ''}</form>`;
 }
@@ -437,8 +455,8 @@ function productPage(p) {
       ${p.sold_out ? '' : choices(p)}
       <div class="act">${buy(p)}<button class="tool heart" data-save="${p.id}">${icon('heart')}</button><button class="tool" data-share aria-label="${t('share')}">${icon('share')}</button></div>
       ${chat() ? h`<button class="btn line" ${p.sold_out ? h`data-question="${p.id}"` : h`data-direct="${p.id}"`}>${icon(D.whatsapp ? 'whatsapp' : 'instagram')}${t((p.sold_out ? 'ask' : 'order') + place())}</button>` : ''}
-      ${text ? h`<p class="about-product" ${at('text')}>${text}</p>` : ''}
-      ${note.length ? h`<dl class="terms">${note.map(f => h`<div><dt>${icon(f.icon)}${f.title}</dt><dd>${f.text}</dd></div>`)}</dl>` : ''}
+      ${text ? h`<p class="about-product" ${at('text')}>${plainly(text)}</p>` : ''}
+      ${note.length ? h`<dl class="terms">${note.map(f => h`<div><dt>${icon(f.icon)}${f.title}</dt><dd>${plainly(f.text)}</dd></div>`)}</dl>` : ''}
       ${p.post ? h`<a class="more" href="${p.post}" target="_blank" rel="noopener">${icon('instagram')}${t('onInstagram')}</a>` : ''}
       <div class="dock"><div><p>${nameOf(p)}</p>${price(p)}</div>${buy(p)}</div></div></section>
     ${like.length ? h`<section class="fresh like"><div class="head"><h2>${t('like')}</h2></div>${grid(like)}</section>` : ''}`;
@@ -570,7 +588,7 @@ document.addEventListener('change', e => {
   if (e.target.name === 'sort') go(query(now().params, { sort: e.target.value }), { replace: true, stay: true });
   else if (e.target.closest('.filters')) filterChanged(e.target.closest('.filters'));
 });
-document.addEventListener('input', e => { if (e.target.type === 'range') e.target.previousElementSibling.textContent = t('upTo', { n: money(+e.target.value) }); });
+document.addEventListener('input', e => { if (e.target.type === 'range') e.target.previousElementSibling.textContent = t('upTo', { n: sumOf(+e.target.value) }); });
 document.addEventListener('submit', e => { if (e.target.matches('.buyer,.filters')) e.preventDefault(); });
 // Clean look: the photo follows the type you point at.
 const swap = e => { if (look !== 'clean') return; const el = e.target.closest?.('[data-swap]'); document.querySelectorAll('.swap').forEach((f, i) => f.classList.toggle('on', !!el && i === +el.dataset.swap)); };
