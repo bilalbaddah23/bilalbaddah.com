@@ -3,7 +3,7 @@
 // Editing, orders, clients and own domains are in editing.mjs.
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { onStage, phone, png } from './harness.mjs';
 
@@ -35,10 +35,10 @@ const sites = root => [
   { name: 'main', path: join(root, 'elsewhere'), host: 'bilalbaddah.com' }, { name: 'treasure', web: 'publish' }, { name: 'old-shop' },
   { name: 'BigBoutique', folder: 'boutique', web: 'publish', host: 'boutique.example.org' },
   { name: 'twin-a', folder: 'twins', web: 'a' }, { name: 'twin-b', folder: 'twins', web: 'b' }, { name: 'stubborn' }, { name: 'keep-me' }, { name: 'shares-pool', pool: 'keep-me' },
-  { name: 'treasure-old' }, { name: 'second', host: 'new.treasure.com' }, { name: 'nottreasure' },
+  { name: 'treasure-old' }, { name: 'second', host: 'new.treasure.com' }, { name: 'nottreasure' }, { name: 'gone' },
 ];
 
-await onStage(5286, { repos, sites }, async ({ temp, folder, old, run, start, stop, helper, send, open, Browser }) => {
+await onStage(5286, { repos, sites }, async ({ temp, folder, old, downloads, run, start, stop, helper, send, open, Browser }) => {
   const at = (...p) => join(old.base, ...p), text = async (path, headers) => { const r = await send(path, { headers }); return { status: r.status, headers: r.headers, text: await r.text() }; };
   mkdirSync(join(folder, '.well-known', 'acme-challenge'), { recursive: true });
   writeFileSync(join(folder, '.well-known', 'acme-challenge', 'token_12345'), 'proof');
@@ -177,18 +177,55 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, run, start, st
   assert.deepEqual((await admin.add('webbloom-shops-01', { restore: true })).added, ['rose']);
   assert.equal((await admin.get('/shops')).shops.find(s => s.slug === 'rose').status, 'new');
 
+  // Everything that is new, without writing a name
+  const quiet = await admin.news();
+  assert.deepEqual([quiet.added, quiet.updated, quiet.deleted, quiet.error, quiet.next], [[], [], [], null, 'webbloom-shops-02']);
+  assert.match(quiet.problems.join(), /broken.*admin|admin.*broken/s, 'a shop that could not be added is mentioned again');
+  for (const path of Object.keys(repos['webbloom-shops-01'])) if (/broken|admin/.test(path)) delete repos['webbloom-shops-01'][path];
+  assert.deepEqual((await admin.news()).updated, ['rose'], 'a changed repository updates its shops');
+  downloads.length = 0;
+  const calm = await admin.news();
+  assert.deepEqual([calm.added, calm.updated, calm.problems, calm.error, downloads], [[], [], [], null, []], 'nothing changed, so nothing is downloaded');
+  const lily = { ...rose, name: 'Lily' }, shop = (name, data) => ({ [`r-HEAD/${name}/shop.json`]: JSON.stringify(data), [`r-HEAD/${name}/photos/1.png`]: photo });
+  repos['webbloom-shops-02'] = shop('lily', lily);
+  repos['webbloom-shops-04'] = { ...shop('mint', lily), ...shop('sage', lily) };
+  repos['webbloom-shops-09'] = shop('far', lily);
+  repos.pages['r-HEAD/new-page/index.html'] = '<title>New Page</title>';
+  const news = await admin.news();
+  assert.deepEqual([news.added, news.updated, news.problems, news.error, news.next], [['lily', 'mint', 'sage', 'new-page'], ['old-style'], [], null, 'webbloom-shops-05'], 'a missing number in between is no problem');
+  assert.deepEqual(downloads, ['webbloom-shops-02', 'webbloom-shops-04', 'pages'], 'only what is new or changed');
+  assert.equal(news.source, 'webbloom-shops-02 webbloom-shops-04 pages');
+  // A deleted shop stays away, a shop with its own changes is kept, and capital letters are the same repository
+  assert.equal((await admin.post('/delete', { slugs: ['mint'] })).count, 1);
+  assert.deepEqual((await admin.news()).added, []);
+  repos['webbloom-shops-04']['r-HEAD/mint/shop.json'] = JSON.stringify({ ...lily, name: 'Mint' });
+  const away = await admin.news();
+  assert.deepEqual([away.added, away.updated, away.deleted, away.source], [[], ['sage'], ['mint'], 'webbloom-shops-04']);
+  assert.deepEqual((await admin.add(away.source, { restore: true })).added, ['mint']);
+  assert.deepEqual((await admin.add('WebBloom-Shops-02')).updated, ['lily']);
+  assert.equal((await admin.get('/shops')).shops.find(s => s.slug === 'lily').repo, 'webbloom-shops-02');
+
+  // A message that was not sent after all
+  assert.equal((await admin.post('/shops/lily', { status: 'sent' })).status, 200);
+  assert.ok((await admin.get('/shops')).shops.find(s => s.slug === 'lily').sent);
+  assert.equal((await admin.post('/shops/lily', { status: 'new' })).status, 200);
+  const unsent = (await admin.get('/shops')).shops.find(s => s.slug === 'lily');
+  assert.deepEqual([unsent.status, unsent.sent ?? null], ['new', null]);
+
   // Old websites: the list
   assert.equal((await admin.get('/old')).ready, false);
   assert.match((await admin.post('/old/delete', { slugs: ['old-shop'] })).error, /isn't installed yet/);
   mkdirSync(at('loose-folder'));
+  rmSync(at('gone'), { recursive: true });    // someone deleted the files by hand, IIS still has the website
   writeFileSync(at('old-shop', 'site', 'locked.txt'), 'x');
   chmodSync(at('old-shop', 'site', 'locked.txt'), 0o444);
   old.link(at('old-shop', 'link'), at('keep-me'));
   await helper();
   let state = await admin.get('/old');
   assert.deepEqual(Object.fromEntries(state.sites.map(s => [s.name, s.keep ?? ''])), {
-    BigBoutique: '', treasure: 'Protected', 'treasure-old': 'Protected', second: 'Protected', 'old-shop': '', 'keep-me': '', nottreasure: '', 'shares-pool': '', stubborn: '', 'twin-a': '', 'twin-b': '',
+    BigBoutique: '', treasure: 'Protected', 'treasure-old': 'Protected', second: 'Protected', 'old-shop': '', 'keep-me': '', nottreasure: 'Protected', gone: '', 'shares-pool': '', stubborn: '', 'twin-a': '', 'twin-b': '',
   });
+  assert.deepEqual(state.sites.filter(s => !s.created).map(s => s.name), ['gone']);
   assert.deepEqual(state.extras.map(e => e.name).sort(), [old.backups, at('loose-folder')].sort());
 
   // Old websites: names that aren't on the list never reach the helper
@@ -197,14 +234,14 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, run, start, st
 
   // Old websites: deleting. The second request is made by hand, as if the website was broken into: the helper has
   // to refuse those names itself. Every path in it is a pretend one inside the temporary folder.
-  assert.equal((await admin.post('/old/delete', { slugs: ['old-shop', 'BigBoutique', 'twin-a', 'stubborn', 'shares-pool', old.backups, at('loose-folder')] })).waiting, true);
-  const refused = ['treasure', 'treasure-old', 'second', 'main', '../keep-me', at('keep-me'), at('treasure'), at('treasure', 'publish')];
+  assert.equal((await admin.post('/old/delete', { slugs: ['old-shop', 'BigBoutique', 'gone', 'twin-a', 'stubborn', 'shares-pool', old.backups, at('loose-folder')] })).waiting, true);
+  const refused = ['treasure', 'treasure-old', 'nottreasure', 'second', 'main', '../keep-me', at('keep-me'), at('treasure'), at('treasure', 'publish')];
   writeFileSync(join(old.exchange, 'requests', 'forged.json'), JSON.stringify({ names: refused }));
   writeFileSync(join(old.exchange, 'requests', 'garbage.json'), 'not json');
   await helper();
   state = await admin.get('/old');
   const result = name => state.results.find(r => r.name === name);
-  for (const name of ['old-shop', 'BigBoutique', 'shares-pool', old.backups, at('loose-folder')]) assert.equal(result(name).ok, true, `${name}: ${result(name).text}`);
+  for (const name of ['old-shop', 'BigBoutique', 'gone', 'shares-pool', old.backups, at('loose-folder')]) assert.equal(result(name).ok, true, `${name}: ${result(name).text}`);
   for (const name of [...refused, 'stubborn', 'twin-a']) assert.equal(result(name).ok, false, name);
   assert.match(result('twin-a').text, /another website uses the same folder/);
   assert.match(result('stubborn').text, /IIS did not delete/);
@@ -217,8 +254,15 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, run, start, st
   const calls = old.commands();
   assert.match(calls, /netsh http delete sslcert hostnameport=boutique\.example\.org:443/);
   assert.match(calls, /appcmd delete apppool BigBoutique/);
+  assert.match(calls, /appcmd delete apppool gone\n/);
   assert.doesNotMatch(calls, /treasure|bilalbaddah|apppool keep-me|name:keep-me|delete site (main|keep-me)/);
   assert.equal(state.waiting, false);
+
+  // New settings count at once, also when the list is still fresh
+  const settings = JSON.parse(old.read(old.settings));
+  writeFileSync(old.settings, JSON.stringify({ ...settings, protect: [...settings.protect, 'keep'] }));
+  await helper();
+  assert.equal((await admin.get('/old')).sites.find(s => s.name === 'keep-me').keep, 'Protected');
 
   // A helper that stopped is noticed
   assert.equal(state.asleep, false);

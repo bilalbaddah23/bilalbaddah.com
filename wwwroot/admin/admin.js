@@ -12,7 +12,7 @@ const standard = `Hi {name} team! I'm Bilal, a full-stack engineer 😊 I came a
 {link}
 Your customers can browse your pieces on their phone and send you their order on {app} in one tap.
 This is just a demo link{demo}. The real website would get its own domain (like {domain}) and hosting, and I take care of all of that for you. I can also change anything you want: colours, photos, pages. If you like it, we can talk about the price, and I'll keep it simple and affordable. Have a look and tell me what you think! 🙌`;
-let shops = [], template = null, job = null, filter = 'all', words = '', opened = null;
+let shops = [], template = null, job = null, filter = 'all', words = '', opened = null, byName = false;
 const picked = new Set();
 const shop = slug => shops.find(s => s.slug === slug);
 
@@ -26,7 +26,9 @@ function messageFor(s) {
 function seen(s) {
   if (!s.sent || s.status === 'new') return s.visits ? `Opened ${times(s.visits)}, last ${when(s.latest[0])}` : 'Not opened yet';
   const since = s.latest.filter(t => new Date(t) > new Date(s.sent));
-  return since.length ? `Opened ${since.length >= 40 ? '40+ times' : times(since.length)} since your message, last ${when(since[0])}` : `Not opened since your message (${when(s.sent)})`;
+  if (since.length) return `Opened ${since.length >= 40 ? '40+ times' : times(since.length)} since your message, last ${when(since[0])}`;
+  // WhatsApp can be opened without sending anything. On the same day that is one click to put right.
+  return h`Not opened since your message (${when(s.sent)}).${s.status === 'sent' && Date.now() - new Date(s.sent) < 864e5 ? h` <button class="link" data-unsent>I didn’t send it</button>` : ''}`;
 }
 
 async function loadShops() {
@@ -38,7 +40,10 @@ async function loadShops() {
 async function showShops() {
   main.innerHTML = h`<div class="head"><h1>Shops</h1><button type="button" class="btn" data-new>New website by hand</button></div>
     ${session.weak ? h`<p class="notice">Your password is short, so it is easy to guess. It opens every website here. <a href="#settings">Choose a longer one</a></p>` : ''}
-    <form id="add" class="add"><label for="repo">Add shops from GitHub</label><div class="row"><input id="repo" name="repo" placeholder="webbloom-shops-01" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="6000"><button class="btn main">Add</button></div><div id="job" role="status"></div></form>
+    <form id="add" class="add"><h2>Shops from GitHub</h2>
+      <div class="row"><button type="button" class="btn main" data-get>Get all new shops</button><button type="button" class="btn" data-by-name aria-expanded="${String(byName)}">Add by name</button></div>
+      <div class="row one" ${byName ? '' : h`hidden`}><input id="repo" name="repo" aria-label="Name of the repository" placeholder="webbloom-shops-01" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="6000"><button class="btn">Add</button></div>
+      <div id="job" role="status"></div></form>
     <div id="tools"></div><ul id="list" class="list"></ul><div id="bulk"></div>`;
   await loadShops();
   if (route() !== 'shops') return;
@@ -49,14 +54,11 @@ async function showShops() {
 const shown = () => shops.filter(s => (filter === 'all' || s.status === filter) && (!words || `${s.name} ${s.slug} ${s.instagram ?? ''} ${s.city ?? ''} ${s.repo} ${s.notes ?? ''}`.toLowerCase().includes(words)));
 function drawTools() {
   const count = key => key === 'all' ? shops.length : shops.filter(s => s.status === key).length;
-  // Repositories with one shop would make this line long. Their name can be written in the box again.
-  const repos = [...new Set(shops.map(s => s.repo).filter((r, i, all) => r && all.indexOf(r) !== i))];
-  $('#tools').innerHTML = shops.length ? h`${repos.length ? h`<p class="again">Changed something on GitHub? Update ${repos.map((r, i) => h`${i ? ', ' : ''}<button class="link" data-again="${r}">${r}</button>`)}</p>` : ''}
-    <div class="tools"><input type="search" id="search" placeholder="Search a shop" aria-label="Search a shop" value="${words}"><div class="chips">${['all', ...Object.keys(statuses)].filter(k => k === 'all' || k === filter || count(k)).map(k => h`<button class="chip" data-filter="${k}" aria-pressed="${String(filter === k)}">${statuses[k] ?? 'All'} <b>${count(k)}</b></button>`)}</div></div>` : '';
+  $('#tools').innerHTML = shops.length ? h`<div class="tools"><input type="search" id="search" placeholder="Search a shop" aria-label="Search a shop" value="${words}"><div class="chips">${['all', ...Object.keys(statuses)].filter(k => k === 'all' || k === filter || count(k)).map(k => h`<button class="chip" data-filter="${k}" aria-pressed="${String(filter === k)}">${statuses[k] ?? 'All'} <b>${count(k)}</b></button>`)}</div></div>` : '';
 }
 function drawList() {
   const list = shown();
-  $('#list').innerHTML = !shops.length ? h`<li class="empty">No shops yet. When ChatGPT has put a batch on GitHub, write the name of the repository above and press Add.</li>`
+  $('#list').innerHTML = !shops.length ? h`<li class="empty">No shops yet. When ChatGPT has put a batch on GitHub, press “Get all new shops”.</li>`
     : !list.length ? h`<li class="empty">No shop matches.</li>` : h`${list.map(row)}`;
   $('#bulk').innerHTML = picked.size ? h`<div class="bulk"><span>${some(picked.size, 'shop')} selected</span><button class="btn red" data-delete-picked>Delete</button><button class="btn" data-unpick>Cancel</button></div>` : '';
 }
@@ -79,8 +81,13 @@ const row = s => h`<li class="shop" data-slug="${s.slug}">
 
 async function change(slug, what) {
   const s = shop(slug), before = { ...s };
-  Object.assign(s, what, what.status === 'sent' ? { sent: new Date().toISOString() } : {});
+  Object.assign(s, what, what.status === 'sent' ? { sent: new Date().toISOString() } : what.status === 'new' ? { sent: null } : {});
   try { await api(`/shops/${slug}`, what); } catch (e) { Object.assign(s, before); throw e; }
+}
+async function unsent(slug) {
+  await change(slug, { status: 'new' });
+  drawTools(); drawList();
+  toast(`${shop(slug).name} is “${statuses.new}” again`);
 }
 async function remove(slugs) {
   const names = slugs.map(x => shop(x).name), one = slugs.length === 1, own = slugs.map(shop).filter(s => s.edited || !s.repo), git = slugs.length > own.length || own.some(s => s.repo);
@@ -97,20 +104,22 @@ function write(s) {
   const box = dialog(h`<h2>Message to ${s.name}</h2><textarea rows="13" aria-label="Message">${text}</textarea>
     <p class="hint" data-kept ${s.message ? '' : h`hidden`}>This shop has its own text. <button type="button" class="link" data-standard>Use the standard text</button></p>
     <div class="row">${s.whatsApp ? h`<a class="btn main" data-send="wa" target="_blank" rel="noopener">Open WhatsApp</a>` : ''}${s.instagram ? h`<a class="btn ${s.whatsApp ? '' : 'main'}" data-send="ig" target="_blank" rel="noopener" href="https://ig.me/m/${s.instagram}">Copy and open Instagram</a>` : ''}${s.whatsApp || s.instagram ? '' : h`<button type="button" class="btn main" data-send="copy">Copy</button>`}<button class="btn">Close</button></div>
-    <p class="hint">${s.instagram ? 'Instagram: the text is copied, so press and hold in the chat and choose Paste. ' : ''}The status changes to “${statuses.sent}” by itself.</p>`);
+    <p class="hint">${s.instagram ? 'Instagram: the text is copied, so press and hold in the chat and choose Paste. ' : ''}${s.status === 'sent' ? h`The status is “${statuses.sent}”${s.sent ? `, ${when(s.sent)}` : ''}. <button type="button" class="link" data-unsent>I didn’t send it</button>` : s.status === 'new' ? `The status changes to “${statuses.sent}” by itself. You can take that back.` : ''}</p>`);
   const area = $('textarea', box);
   box.addEventListener('click', e => {
     if (e.target.closest('[data-standard]')) { area.value = messageFor(s); e.target.closest('p').hidden = true; return; }
+    if (e.target.closest('[data-unsent]')) { box.close(); attempt(() => unsent(s.slug)); return; }
     const how = e.target.closest('[data-send]')?.dataset.send;
     if (!how) return;
     if (how === 'wa') e.target.closest('a').href = `https://wa.me/${s.whatsApp}?text=${encodeURIComponent(area.value)}`;
     else copy(area.value);
     const own = area.value.trim() === messageFor(s).trim() ? '' : area.value;
     attempt(async () => {
-      await change(s.slug, { message: own, ...(s.status === 'new' ? { status: 'sent' } : {}) });
+      const first = s.status === 'new';
+      await change(s.slug, { message: own, ...(first ? { status: 'sent' } : {}) });
       s.message = own || null;
       drawTools(); drawList();
-      toast(how === 'copy' ? 'Copied' : `${s.name}: message sent`);
+      toast(first ? `${s.name}: ${statuses.sent.toLowerCase()}` : 'Copied', first ? { label: 'I didn’t send it', run: () => attempt(() => unsent(s.slug)) } : {});
     });
     if (how !== 'copy') setTimeout(() => box.close(), 300);
   });
@@ -141,8 +150,8 @@ function create() {
 }
 
 // Adding or updating shops takes a while on the server; this shows how far it is.
-async function start(repo, more = {}) {
-  job = await api('/import', { repo, ...more });
+async function start(what) {
+  job = await api('/import', what);
   await followJob();
 }
 async function followJob() {
@@ -156,10 +165,12 @@ async function followJob() {
 function drawJob() {
   const box = $('#job');
   if (!box) return;
-  $('#add .btn').disabled = !!job?.running;
+  document.querySelectorAll('#add .btn').forEach(b => { b.disabled = !!job?.running; });
   const names = list => list.map(x => shop(x)?.name ?? x).join(', ');
-  box.innerHTML = !job ? h`<p class="hint">You can write several names, with a space in between. Adding the same one again updates its shops.</p>` : job.running ? h`<p class="busy">${job.step}…</p>` : job.error ? h`<p class="bad">${job.error}</p>`
-    : h`<p class="good">${[job.added.length && `${some(job.added.length, 'shop')} added`, job.updated.length && `${some(job.updated.length, 'shop')} updated`].filter(Boolean).join(', ') || 'Nothing new'}.</p>
+  const done = !job ? '' : [job.added.length && `${some(job.added.length, 'shop')} added`, job.updated.length && `${some(job.updated.length, 'shop')} updated`].filter(Boolean).join(', ');
+  box.innerHTML = !job ? h`<p class="hint">${byName ? 'You can write several names, with a space in between.' : 'Finds every new shop that ChatGPT put on GitHub, and updates the ones that changed there.'}</p>` : job.running ? h`<p class="busy">${job.step}…</p>`
+    : h`${done || !job.error ? h`<p class="good">${done || 'Nothing new'}.</p>` : ''}${job.error ? h`<p class="bad">${job.error}</p>` : ''}
+      ${!done && !job.error && job.next ? h`<p class="hint">${job.next} is not on GitHub yet, or it is not public.</p>` : ''}
       ${job.kept.length ? h`<p>Not updated, so nothing you changed here is lost: ${names(job.kept)}. To take the version from GitHub anyway, open More next to a shop.</p>` : ''}
       ${job.deleted.length ? h`<p>You deleted ${names(job.deleted)} before, so ${job.deleted.length === 1 ? 'it was' : 'they were'} not added. <button type="button" class="link" data-restore="${job.source}">Add again</button></p>` : ''}
       ${job.problems.length ? h`<p class="bad">Not added:</p><ul>${job.problems.map(p => h`<li>${p}</li>`)}</ul>` : ''}`;
@@ -203,7 +214,7 @@ function drawOld() {
 }
 const site = s => h`<li class="site" ${matches(s) ? '' : h`hidden`}><label class="tick"><input type="checkbox" data-old="${s.name}" ${chosen.has(s.name) ? h`checked` : ''} ${s.keep || old.busy || old.waiting ? h`disabled` : ''}><span>${s.name}</span></label>
   <span>${s.hosts ? s.hosts.slice(0, 2).map((x, i) => h`${i ? ', ' : ''}<a href="https://${x}/" target="_blank" rel="noopener">${x}</a>`) : folders[s.name.split(/[\\/]/).pop()] ?? s.what}</span>
-  <span>${s.created ? date(new Date(s.created), true) : ''}</span><span>${s.keep ?? size(s.size)}</span></li>`;
+  <span>${s.created ? date(new Date(s.created), true) : ''}</span><span>${[s.keep, s.hosts && !s.created ? 'No files' : !s.keep && size(s.size)].filter(Boolean).join('. ')}</span></li>`;
 function drawOldBulk() {
   $('#old-bulk').innerHTML = chosen.size && !old.busy && !old.waiting ? h`<div class="bulk"><span>${chosen.size} selected</span><button class="btn red" data-delete-old>Delete ${chosen.size}</button><button class="btn" data-none>Cancel</button></div>` : '';
 }
@@ -261,16 +272,18 @@ document.addEventListener('click', e => {
   if ('reload' in d) show();
   else if ('refresh' in d) location.reload();
   else if (d.filter) { filter = d.filter; drawTools(); drawList(); }
-  else if (d.again) attempt(() => start(d.again));
-  else if (d.restore) attempt(() => start(d.restore, { restore: true }));
+  else if ('get' in d) attempt(() => start({ all: true }));
+  else if ('byName' in d) { byName = !byName; el.setAttribute('aria-expanded', String(byName)); $('#add .one').hidden = !byName; if (!job?.running) { job = null; drawJob(); } if (byName) $('#repo').focus(); }
+  else if (d.restore) attempt(() => start({ repo: d.restore, restore: true }));
   else if ('write' in d) write(shop(slug));
+  else if ('unsent' in d) attempt(() => unsent(slug));
   else if ('more' in d) { opened = opened === slug ? null : slug; drawList(); $(`[data-slug="${slug}"] [data-more]`)?.focus(); }
   else if ('new' in d) create();
   else if ('update' in d) attempt(async () => {
     const s = shop(slug);
     if (s.edited && !await ask(`Replace ${s.name}?`, 'You changed this website here. The version from GitHub replaces it. Your version is kept too: open Edit, then Website, to switch back.', [['yes', 'Update from GitHub', 'main']])) return;
     scrollTo({ top: 0 });
-    await start(s.repo, { only: slug, replace: true });
+    await start({ repo: s.repo, only: slug, replace: true });
   });
   else if ('delete' in d) attempt(() => remove([slug]));
   else if ('deletePicked' in d) attempt(() => remove([...picked]));
@@ -297,7 +310,7 @@ document.addEventListener('submit', e => {
   if (form.method === 'dialog') return;
   e.preventDefault();
   const data = Object.fromEntries(new FormData(form));
-  if (form.id === 'add') attempt(async () => { await start(data.repo); if (!job.error) form.reset(); });
+  if (form.id === 'add') attempt(async () => { await start({ repo: data.repo }); if (!job?.error) form.reset(); });
   if (form.id === 'template') attempt(async () => { const text = data.text.replaceAll('\r', '').trim(); await api('/message', { text: text === standard ? '' : text }); template = text && text !== standard ? text : null; $('#text').value = template ?? standard; toast('Message saved'); });
   if (form.id === 'password') attempt(async () => { await api('/password', { current: data.current, next: data.next }); await signIn(); form.reset(); toast('Password changed'); });
 });

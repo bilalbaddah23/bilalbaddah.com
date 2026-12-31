@@ -7,7 +7,7 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
 {
     public sealed class Job
     {
-        public required string Source { get; init; }    // what was written in the box: one repository or more
+        public required string Source { get; set; }     // the repositories: what was written in the box, or what was new
         public required string Repo { get; set; }       // the one it is working on
         public string Step { get; set; } = "Starting";
         public bool Running { get; set; } = true;
@@ -18,8 +18,10 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
         public ConcurrentQueue<string> Deleted { get; } = [];
         public ConcurrentQueue<string> Kept { get; } = [];     // changed in the dashboard, so not replaced
         public ConcurrentQueue<string> Problems { get; } = [];
+        public string? Next { get; set; }                       // the first number that is not on GitHub yet
     }
 
+    const string Numbered = "webbloom-shops-";                  // the batches: webbloom-shops-01, webbloom-shops-02, …
     const long MaxDownload = 1_000_000_000, MaxShop = 400_000_000, MaxFile = 60_000_000;
     readonly string owner = config["Shops:Owner"] ?? "bilalbaddah23";
     readonly string address = config["Shops:Download"] ?? "https://codeload.github.com/{owner}/{repo}/zip/HEAD";
@@ -37,40 +39,75 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             var m = Regex.Match(part, @"^(?:(?:https?://)?(?:www\.)?github\.com/)?(?:([A-Za-z0-9-]+)/)?([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:/.*)?$");
             if (!m.Success || m.Groups[2].Value is "." or "..") return $"“{(part.Length > 60 ? part[..60] + "…" : part)}” is not the name of a GitHub repository. Write it like this: webbloom-shops-01.";
             if (m.Groups[1].Success && !m.Groups[1].Value.Equals(owner, StringComparison.OrdinalIgnoreCase)) return $"Only repositories of {owner} can be added.";
-            if (!repos.Contains(m.Groups[2].Value, StringComparer.OrdinalIgnoreCase)) repos.Add(m.Groups[2].Value);
+            if (!repos.Contains(m.Groups[2].Value, StringComparer.OrdinalIgnoreCase)) repos.Add(Known(m.Groups[2].Value));
         }
         if (repos.Count == 0) return "Write the name of a GitHub repository, for example webbloom-shops-01.";
-        lock (gate)
-        {
-            if (Current is { Running: true }) return $"Still working on {Current.Repo}. Wait until it is done.";
-            Current = new() { Source = string.Join(' ', repos), Repo = repos[0] };
-        }
-        var job = Current;
-        _ = Task.Run(async () =>
+        return Begin(new() { Source = string.Join(' ', repos), Repo = repos[0] }, async job =>
         {
             for (var n = 0; n < repos.Count; n++)
             {
                 job.Repo = repos[n];
-                var progress = repos.Count == 1 ? "" : $"{repos[n]} ({n + 1} of {repos.Count}): ";
-                try { await Run(job, progress, only, restore, replace); }
-                catch (Exception e)
-                {
-                    log.LogError(e, "Import of {Repo} failed", job.Repo);
-                    var problem = e switch
-                    {
-                        InvalidDataException => e.Message,
-                        HttpRequestException or TaskCanceledException => "GitHub didn't answer. Try again in a minute.",
-                        UnauthorizedAccessException => "The site can't write to its shops folder. Run the install script again to fix the permissions.",
-                        IOException when Free() < 50_000_000 => "The server disk is full.",
-                        _ => "Something went wrong: " + e.Message,
-                    };
-                    // One wrong name doesn't stop the others.
-                    if (repos.Count == 1) job.Error = problem; else job.Problems.Enqueue($"{repos[n]}: {problem}");
-                }
+                try { await Run(job, repos.Count == 1 ? "" : $"{repos[n]} ({n + 1} of {repos.Count}): ", only, restore, replace); }
+                // One wrong name doesn't stop the others.
+                catch (Exception e) when (repos.Count > 1) { job.Problems.Enqueue($"{repos[n]}: {Explain(e, job)}"); }
             }
+        });
+    }
+
+    // Everything that is new: the numbered batches one after the other, and other repositories that were added before.
+    // A repository that didn't change since the last time is not downloaded again.
+    public string? StartAll() => Begin(new() { Source = "", Repo = "GitHub", Step = "Looking for new shops" }, async job =>
+    {
+        var changed = new List<string>();
+        async Task<bool> Look(string repo)
+        {
+            job.Repo = repo;
+            job.Step = $"Looking at {repo}";
+            var before = Total(job);
+            try { return await Run(job, repo + ": ", null, false, false, onlyNew: true); }
+            catch (InvalidDataException e) { job.Problems.Enqueue($"{repo}: {Explain(e, job)}"); return true; }
+            finally { if (Total(job) > before) { changed.Add(repo); job.Source = string.Join(' ', changed); } }
+        }
+        // Three numbers in a row that don't exist: that was the last one.
+        for (int n = 1, missing = 0; missing < 3; n++)
+        {
+            var repo = Known($"{Numbered}{n:00}");
+            if (await Look(repo)) (missing, job.Next) = (0, null);
+            else { missing++; job.Next ??= repo; }
+        }
+        foreach (var repo in catalog.Repos().Where(r => !Regex.IsMatch(r, $@"^{Numbered}\d+$", RegexOptions.IgnoreCase))) await Look(repo);
+    });
+
+    // GitHub doesn't mind capital letters, so a repository keeps the spelling it was added with.
+    string Known(string repo) => catalog.Repos().Find(r => r.Equals(repo, StringComparison.OrdinalIgnoreCase)) ?? repo;
+
+    string? Begin(Job job, Func<Job, Task> work)
+    {
+        lock (gate)
+        {
+            if (Current is { Running: true }) return $"Still working on {Current.Repo}. Wait until it is done.";
+            Current = job;
+        }
+        _ = Task.Run(async () =>
+        {
+            try { await work(job); }
+            catch (Exception e) { job.Error = Explain(e, job); }
             job.Running = false;
         });
         return null;
+    }
+
+    string Explain(Exception e, Job job)
+    {
+        log.LogError(e, "Import of {Repo} failed", job.Repo);
+        return e switch
+        {
+            InvalidDataException => e.Message,
+            HttpRequestException or TaskCanceledException => "GitHub didn't answer. Try again in a minute.",
+            UnauthorizedAccessException => "The site can't write to its shops folder. Run the install script again to fix the permissions.",
+            IOException when Free() < 50_000_000 => "The server disk is full.",
+            _ => "Something went wrong: " + e.Message,
+        };
     }
 
     long Free()
@@ -79,19 +116,28 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return long.MaxValue; }
     }
 
-    async Task Run(Job job, string progress, string? only, bool restore, bool replace)
+    // Downloads one repository and puts its shops online. With onlyNew it answers false when there is no such
+    // repository, and nothing happens when it is still the version from the last time.
+    async Task<bool> Run(Job job, string progress, string? only, bool restore, bool replace, bool onlyNew = false)
     {
         var before = (Added: job.Added.Count, Updated: job.Updated.Count, Problems: job.Problems.Count, All: Total(job));
+        var same = 0;
+        string? version;
         Directory.CreateDirectory(catalog.Root);
         var zip = Path.Combine(catalog.Root, $"download-{Guid.NewGuid():N}.zip");
         try
         {
-            job.Step = progress + "Downloading from GitHub";
-            using (var response = await http.GetAsync(address.Replace("{owner}", owner).Replace("{repo}", job.Repo), HttpCompletionOption.ResponseHeadersRead))
+            if (!onlyNew) job.Step = progress + "Downloading from GitHub";
+            using var ask = new HttpRequestMessage(HttpMethod.Get, address.Replace("{owner}", owner).Replace("{repo}", job.Repo));
+            if (onlyNew && catalog.Fetched(job.Repo) is { } known) ask.Headers.TryAddWithoutValidation("If-None-Match", known);
+            using (var response = await http.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead))
             {
+                if (onlyNew && response.StatusCode is System.Net.HttpStatusCode.NotFound) return false;
+                if (onlyNew && response.StatusCode is System.Net.HttpStatusCode.NotModified) return true;
                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                     throw new InvalidDataException($"GitHub has no public repository called {job.Repo}. Check the name, and make it public (Settings > General > Change visibility).");
                 if (!response.IsSuccessStatusCode) throw new InvalidDataException($"GitHub answered with error {(int)response.StatusCode}. Try again in a minute.");
+                version = response.Headers.ETag?.ToString();
                 await using var from = await response.Content.ReadAsStreamAsync();
                 await using var to = File.Create(zip);
                 var buffer = new byte[128 * 1024];
@@ -105,21 +151,26 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             }
             job.Step = progress + "Unpacking";
             using var archive = ZipFile.OpenRead(zip);
-            Unpack(job, archive, progress, only, restore, replace);
+            same = Unpack(job, archive, progress, only, restore, replace, onlyNew);
         }
         finally
         {
             try { File.Delete(zip); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        if (Total(job) == before.All)
+        // A shop that could not be added is tried again the next time.
+        if (only is null) catalog.SetFetched(job.Repo, job.Problems.Count == before.Problems ? version : null);
+        if (Total(job) + same == before.All)
             throw new InvalidDataException(only is null ? "No shops found. A shop is a folder with shop.json and photos, or with its own index.html." : "This shop is no longer in the repository.");
         log.LogInformation("Import of {Repo}: {Added} added, {Updated} updated, {Problems} problems", job.Repo, job.Added.Count - before.Added, job.Updated.Count - before.Updated, job.Problems.Count - before.Problems);
+        return true;
     }
 
     static int Total(Job job) => job.Added.Count + job.Updated.Count + job.Deleted.Count + job.Kept.Count + job.Problems.Count;
 
-    void Unpack(Job job, ZipArchive archive, string progress, string? only, bool restore, bool replace)
+    // Answers how many shops were left alone because they are the same as before.
+    int Unpack(Job job, ZipArchive archive, string progress, string? only, bool restore, bool replace, bool onlyNew)
     {
+        var same = 0;
         // GitHub writes the commit into the zip comment and puts everything in one folder.
         var commit = Regex.IsMatch(archive.Comment, "^[0-9a-f]{40}$") ? archive.Comment : null;
         var files = archive.Entries.Where(e => e.Name.Length > 0 && e.FullName.Contains('/'))
@@ -135,6 +186,7 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             if (!names.Add(slug)) { job.Problems.Enqueue($"{slug}: this folder name is there twice."); continue; }
             var known = catalog.Find(slug);
             if (known is not null && known.Repo != job.Repo) { job.Problems.Enqueue($"{slug}: there is already a shop with this name{(known.Repo.Length > 0 ? ", from " + known.Repo : "")}."); continue; }
+            if (onlyNew && commit is not null && known?.Commit == commit) { same++; continue; }
             // Work that was done in the editor is only replaced on purpose, and a client's website never is.
             if (known is { Real: true } || known is { Edited: not null } && !(replace && only == slug)) { job.Kept.Enqueue(slug); continue; }
             if (!restore && only is null && catalog.WasDeleted(job.Repo, slug)) { job.Deleted.Enqueue(slug); continue; }
@@ -156,6 +208,7 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
                 job.Problems.Enqueue($"{slug}: {e.Message}");
             }
         }
+        return same;
     }
 
     static readonly Regex device = new(@"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)", RegexOptions.IgnoreCase);

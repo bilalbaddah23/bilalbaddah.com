@@ -13,7 +13,9 @@ WebBloom's websites for small shops, and the private dashboard behind them. ASP.
 ## Add shops
 
 1. Put the shops in a **public** repository of `bilalbaddah23`, one folder for each shop. The folder name becomes the address, so `rose-boutique/` opens at `bilalbaddah.com/rose-boutique`.
-2. In the dashboard, write the name of the repository and press **Add**. You can write several names with a space in between. Adding the same repository again updates its shops and keeps their status, notes, visits and orders. A shop that was edited in the dashboard, or that is a client's real website, is not replaced.
+2. In the dashboard, press **Get all new shops**. It looks at `webbloom-shops-01`, `webbloom-shops-02` and so on until three numbers in a row don't exist, and at every other repository that was added before. What didn't change since the last time is not downloaded again.
+
+For another repository, press **Add by name**. You can write several names with a space in between. A changed repository updates its shops and keeps their status, notes, visits and orders. A shop that was edited in the dashboard, or that is a client's real website, is not replaced, and a deleted shop doesn't come back by itself.
 
 A shop is one of these:
 
@@ -65,6 +67,8 @@ Only `name` and `products` are needed. Anything else can be left out.
 - **Old websites**: the older websites on the same server. Tick them and press Delete.
 - **Settings**: the message for new shops, the password, and the date of the security certificate.
 
+Opening WhatsApp or Instagram for a new shop changes its status to “Message sent”. **I didn't send it** puts that right.
+
 Each shop shows how often it was opened since the message was sent. One person counts once per half hour. Robots, link previews and the signed-in owner don't count. No visitor addresses are stored.
 
 ### Edit a shop
@@ -82,14 +86,14 @@ Photos are made smaller in the browser before they are sent. The last 15 version
 ### When a shop buys its website
 
 1. **Website → Real website**. Nothing says demo any more and Google may list it. Demo prices have to be confirmed or removed first. A real website can't be deleted or replaced from GitHub by mistake.
-2. **Sign-in for the client** makes a username and password. The client can change products, texts, design and orders of this shop and nothing else.
+2. **Sign-in for the client** makes a username and password. The client can change products, texts, design and orders of this shop and nothing else. **See what the client sees** shows their page without signing in as them.
 3. **Own domain**: at the company where the domain was bought, point it to the server as the dashboard shows. Then press Connect. The server helper adds the host names to IIS and gets a free certificate. The old address sends visitors to the new one.
 
 ### The server helper
 
 The website itself can't change IIS or touch other websites on the server. A small helper does that: the same program, started every minute by a scheduled task with `dotnet Portfolio.dll --server-helper helper.json`. It checks everything again itself:
 
-- **Old websites**: it sends the list to the dashboard. For every chosen name it removes the IIS website, its app pool, its certificate binding and renewal, and its folder.
+- **Old websites**: it sends the list to the dashboard. For every chosen name it removes the IIS website, its app pool, its certificate binding and renewal, and its folder. That also works when somebody already deleted the folder by hand.
 - **Own domains**: it checks that the domain points to this server and that no other website uses it. Then it adds the domain to IIS and asks simple-acme for a certificate.
 
 `helper.json` is on the server and only administrators can change it:

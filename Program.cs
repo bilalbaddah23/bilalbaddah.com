@@ -241,7 +241,9 @@ signedIn.AddEndpointFilter(async (c, next) =>
     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
     {
         log.LogError(e, "Cannot save a change from the dashboard");
-        return Api.Problem("The site can't write its files. Run the install script again to fix the permissions.", 500);
+        return e is DirectoryNotFoundException or FileNotFoundException
+            ? Api.Problem("The files of this website are gone from the server. Choose More and Update from GitHub to bring them back.", 500)
+            : Api.Problem("The site can't write its files. Run the install script again to fix the permissions.", 500);
     }
 });
 

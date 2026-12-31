@@ -47,6 +47,7 @@ static class Api
                 if (body.Status is not null && body.Status != s.Status)
                 {
                     if (body.Status == "sent") s.Sent = DateTimeOffset.UtcNow;
+                    else if (body.Status == "new") s.Sent = null;    // it was not sent after all
                     s.Status = body.Status;
                 }
                 if (body.Notes is not null) s.Notes = body.Notes.Trim() is { Length: > 0 } notes ? notes : null;
@@ -74,7 +75,7 @@ static class Api
         });
 
         api.MapPost("/new", (NewShop body) => Done(shops.Create(body.Name, body.Slug, body.Look)));
-        api.MapPost("/import", (Source body) => import.Start(body.Repo, body.Only, body.Restore, body.Replace) is { } problem ? Problem(problem) : Results.Json(import.Current));
+        api.MapPost("/import", (Source body) => (body.All ? import.StartAll() : import.Start(body.Repo, body.Only, body.Restore, body.Replace)) is { } problem ? Problem(problem) : Results.Json(import.Current));
         api.MapGet("/import", () => Results.Json(import.Current));
 
         api.MapGet("/old", () => Results.Json(old.Read()));
@@ -170,7 +171,7 @@ static class Api
     record Names(string[]? Slugs);
     record Message(string? Text);
     record NewShop(string? Name, string? Slug, string? Look);
-    record Source(string? Repo, string? Only, bool Restore, bool Replace);
+    record Source(string? Repo, string? Only, bool Restore, bool Replace, bool All);
     record SiteState(bool? Real, bool? Paused);
     record Login(string? Username, bool Remove);
     record DomainChange(string? Domain, bool Connect, bool Remove);

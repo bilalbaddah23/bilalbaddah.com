@@ -5,6 +5,7 @@ import { ordersTab, websiteTab, money } from './website.js';
 
 const main = $('main'), frame = $('iframe'), small = matchMedia('(max-width: 999px)');
 let slug, site;                       // the website as the server knows it
+let asClient = new URLSearchParams(location.search).has('client');   // the owner looks at the page of the client
 let data, saved = '', rev, vars;      // the shop as it is being changed, and the last version that is online
 let lang = 'en', dirty = false, saving = false, uploads = 0, leaving = false;
 let wrong = null;                     // the field the server refused: { key, id, text }
@@ -245,13 +246,18 @@ function chooseHero() {
 const views = { products: () => opened() ? productForm(opened()) : productList(), shop: shopForm, design: designForm, orders: () => h`<div id="part"></div>`, website: () => h`<div id="part"></div>` };
 const around = {                      // what the Orders and Website parts may use
   get site() { return site; }, get slug() { return slug; }, get data() { return data; }, get dirty() { return dirty; },
-  save, changed, async reload() { site = await api(`/site/${slug}`); drawTop(); }, open: use, restart: () => { leaving = true; location.reload(); },
+  save, changed, get asClient() { return asClient; }, async reload() { await load(); drawTop(); }, open: use, restart: () => { leaving = true; location.reload(); },
 };
+async function load() {
+  site = await api(`/site/${slug}`);
+  // The server leaves this out for a client.
+  if (asClient) delete site.owner;
+}
 function draw() {
   const { tab, id } = route();
   if (id && !opened()) { history.replaceState(null, '', '#products'); }
   document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + tab));
-  main.innerHTML = views[tab]();
+  main.innerHTML = h`${asClient ? h`<p class="note">This is what the client of ${site.name} sees. <a class="link" href="/admin/edit/${slug}#website">Back to your own page</a></p>` : ''}${views[tab]()}`;
   paint();
   if (tab === 'orders') attempt(() => ordersTab($('#part'), around));
   if (tab === 'website') attempt(() => websiteTab($('#part'), around));
@@ -267,7 +273,7 @@ function redraw() {
 function drawTop() {
   document.title = `${site.name} | Edit website`;
   $('#name').textContent = site.name;
-  $('#state').textContent = site.paused ? 'Paused' : site.real ? 'Real website' : 'Demo';
+  $('#state').textContent = site.paused ? 'Paused' : !site.owner ? '' : site.real ? 'Real website' : 'Demo';
   $('#state').className = `state ${site.paused ? 'paused' : site.real ? 'real' : ''}`;
   $('#back').hidden = !site.owner;
   $('#visit').hidden = false;
@@ -293,7 +299,7 @@ function changed() {
   soon = setTimeout(() => { show(); keepDraft(); }, 50);
 }
 // What isn't saved yet stays in this browser, for when the page is closed by accident.
-const draft = () => `webbloom-edit-${slug}`;
+const draft = () => `webbloom-edit-${slug}${asClient ? '-client' : ''}`;
 function keepDraft() { try { if (dirty) localStorage.setItem(draft(), JSON.stringify({ rev, data, at: Date.now() })); else localStorage.removeItem(draft()); } catch { /* private window */ } }
 function readDraft() { try { return JSON.parse(localStorage.getItem(draft())); } catch { return null; } }
 
@@ -556,7 +562,8 @@ on.signedOut = () => {
 try {
   await start();
   slug = location.pathname.match(/^\/admin\/edit\/([^/]+)/)?.[1] ?? session.shop;
-  site = await api(`/site/${slug}`);
+  asClient &&= !session.shop;
+  await load();
   ({ rev, vars } = site);
   if (site.shop) {
     data = site.shop;

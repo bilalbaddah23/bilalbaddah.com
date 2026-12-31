@@ -1,6 +1,7 @@
 // What both tests need. Everything happens in one temporary folder: a copy of the published site, a pretend GitHub
 // that serves zip files, a pretend DNS and a pretend Windows server.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, rm } from 'node:fs/promises';
@@ -12,8 +13,10 @@ import { fakeDns, fakeServer } from './fake-server.mjs';
 
 export const phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Instagram 350.0';
 
+// Like GitHub: other files are another commit, and the commit is in the comment of the zip.
+const commit = files => Object.entries(files).reduce((hash, [name, body]) => hash.update(name).update(body), createHash('sha1')).digest('hex');
 export function zip(files) {
-  const parts = [], list = [], comment = Buffer.from('c'.repeat(40));
+  const parts = [], list = [], comment = Buffer.from(commit(files));
   let at = 0;
   for (const [name, body] of Object.entries(files)) {
     const n = Buffer.from(name), data = Buffer.from(body), crc = crc32(data), head = Buffer.alloc(30), entry = Buffer.alloc(46);
@@ -43,9 +46,11 @@ export function png(w, h) {
 // test(stage) gets everything it needs. The ports are port (site), port + 1 (GitHub) and port + 2 (DNS).
 export async function onStage(port, { repos, sites }, test) {
   const source = resolve(process.argv[2] || 'out'), temp = await mkdtemp(join(tmpdir(), 'webbloom-test-')), folder = join(temp, 'site'), base = `http://127.0.0.1:${port}`;
-  const github = createServer((q, r) => {
-    const files = repos[q.url.split('/')[2]];
-    r.writeHead(files ? 200 : 404, { 'Content-Type': 'application/zip' });
+  const downloads = [], github = createServer((q, r) => {
+    const name = q.url.split('/')[2], files = repos[name], tag = files && `"${commit(files)}"`;
+    if (files && q.headers['if-none-match'] === tag) { r.writeHead(304, { ETag: tag }); r.end(); return; }
+    if (files) downloads.push(name);
+    r.writeHead(files ? 200 : 404, { 'Content-Type': 'application/zip', ...files ? { ETag: tag } : {} });
     r.end(files && zip(files));
   }).listen(port + 1, '127.0.0.1');
   const points = {}, dns = await fakeDns(points, port + 2);
@@ -113,6 +118,7 @@ export async function onStage(port, { repos, sites }, test) {
       return { status: r.status, ...await r.json().catch(() => ({})) };
     }
     async get(path) { return (await this.go('/admin/api' + path)).json(); }
+    news() { return this.add('', { all: true }); }
     async add(repo, more) {
       const first = await this.post('/import', { repo, ...more });
       if (first.status !== 200) return first;
@@ -127,7 +133,7 @@ export async function onStage(port, { repos, sites }, test) {
   }, 150e3);
   try {
     await cp(source, folder, { recursive: true });
-    await test({ base, temp, folder, points, old, run, start, stop, helper, send, open, Browser });
+    await test({ base, temp, folder, points, old, downloads, run, start, stop, helper, send, open, Browser });
   } finally {
     clearTimeout(late);
     github.close();

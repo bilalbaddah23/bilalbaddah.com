@@ -51,6 +51,7 @@ sealed partial class ShopCatalog
         public string? Message { get; set; }
         public List<Shop> Shops { get; set; } = [];
         public Dictionary<string, List<string>> Deleted { get; set; } = [];
+        public Dictionary<string, string> Fetched { get; set; } = [];    // repository -> what GitHub calls the version we have
     }
 
     readonly Lock gate = new();
@@ -132,6 +133,17 @@ sealed partial class ShopCatalog
     // A copy, so the list can be sent to the browser while an import adds shops.
     public List<Shop> All() { lock (gate) return [.. book.Shops]; }
     public Shop? Find(string name) { lock (gate) return book.Shops.Find(s => s.Slug == name); }
+    public List<string> Repos() { lock (gate) return [.. book.Shops.Select(s => s.Repo).Where(r => r.Length > 0).Distinct()]; }
+    public string? Fetched(string repo) { lock (gate) return book.Fetched.GetValueOrDefault(repo); }
+    public void SetFetched(string repo, string? version)
+    {
+        lock (gate)
+        {
+            if (book.Fetched.GetValueOrDefault(repo) == version) return;
+            if (version is null) book.Fetched.Remove(repo); else book.Fetched[repo] = version;
+            Save();
+        }
+    }
     public bool WasDeleted(string repo, string name) { lock (gate) return book.Deleted.TryGetValue(repo, out var d) && d.Contains(name); }
 
     public bool Change(string name, Action<Shop> change)

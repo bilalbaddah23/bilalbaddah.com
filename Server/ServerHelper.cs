@@ -65,11 +65,11 @@ static class ServerHelper
         var place = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(settings.Exchange).ToLowerInvariant())));
         using var single = new Mutex(false, @"Global\WebBloomServerHelper-" + place[..16]);
         try { if (!single.WaitOne(0)) return 0; } catch (AbandonedMutexException) { }
-        try { new Worker(settings, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, "log.txt")).Run(); return 0; }
+        try { new Worker(settings, File.GetLastWriteTimeUtc(file), Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, "log.txt")).Run(); return 0; }
         finally { single.ReleaseMutex(); }
     }
 
-    sealed class Worker(HelperSettings settings, string logFile)
+    sealed class Worker(HelperSettings settings, DateTime changed, string logFile)
     {
         sealed record IisSite(string Name, string[] Hosts, string[] Secure, string[] Pools, string[] Paths, string? Id);
 
@@ -84,7 +84,7 @@ static class ServerHelper
             catch (Exception e) when (e is IOException or JsonException) { }
             var waiting = Waiting();
             var address = settings.Site is null || settings.Email is null ? null : settings.Address;
-            if (waiting.Length == 0 && state.Busy is null && state.Connecting is null && state.Address == address && DateTime.UtcNow - state.Checked < TimeSpan.FromMinutes(10))
+            if (waiting.Length == 0 && state.Busy is null && state.Connecting is null && state.Address == address && state.Checked > changed && DateTime.UtcNow - state.Checked < TimeSpan.FromMinutes(10))
             {
                 File.SetLastWriteTimeUtc(stateFile, DateTime.UtcNow);   // still alive, nothing to do
                 return;
@@ -106,7 +106,7 @@ static class ServerHelper
                     Log($"{names[i]}: {problem ?? "deleted"}");
                     state.Results.RemoveAll(r => r.Name.Equals(names[i], StringComparison.OrdinalIgnoreCase));
                     state.Results.Insert(0, new(names[i], problem is null, problem ?? "Deleted", DateTime.UtcNow));
-                    if (state.Results.Count > 200) state.Results.RemoveRange(200, state.Results.Count - 200);
+                    if (state.Results.Count > 500) state.Results.RemoveRange(500, state.Results.Count - 500);
                 }
                 state.Busy = null;
                 Look();
@@ -147,9 +147,8 @@ static class ServerHelper
             return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? full[(root.Length + 1)..].Split(Path.DirectorySeparatorChar)[0] : null;
         }
 
-        // "treasure" also protects "treasure-old", "www.treasure.com" and every other name with that word in it.
-        bool Protected(params IEnumerable<string> names) => names.Any(n => settings.Protect.Any(p =>
-            Regex.IsMatch(n, $"(?<![a-z0-9]){Regex.Escape(p)}(?![a-z0-9])", RegexOptions.IgnoreCase)));
+        // "treasure" also protects "treasure2", "treasure-old", "www.treasure.com" and every other name with it.
+        bool Protected(params IEnumerable<string> names) => names.Any(n => settings.Protect.Any(p => n.Contains(p, StringComparison.OrdinalIgnoreCase)));
 
         string? Keep(IisSite site)
         {
