@@ -37,8 +37,8 @@ const words = {
     dir: 'rtl', other: 'English', otherShort: 'EN', skip: 'انتقل إلى المحتوى', menu: 'القائمة', close: 'إغلاق', home: 'الرئيسية', shop: 'كل المنتجات', all: 'الكل', types: 'تسوّق حسب النوع',
     fresh: 'وصل حديثاً', seeAll: 'عرض الكل ({n})', search: 'بحث', hint: 'عمّا تبحث؟', nothing: 'لا نتائج عن «{q}».', results: 'عرض كل النتائج ({n})',
     saved: 'المفضلة', savedEmpty: 'لا شيء محفوظ بعد. اضغط على القلب عند أي منتج لحفظه هنا.', save: 'حفظ', unsave: 'إزالة من المفضلة',
-    bag: 'السلة', bagEmpty: 'سلتك فارغة.', add: 'أضف إلى السلة', added: 'أُضيف إلى سلتك', openBag: 'عرض السلة', size: 'المقاس', color: 'اللون',
-    needSize: 'اختر المقاس أولاً', needColor: 'اختر اللون أولاً', amount: 'الكمية', less: 'أقل', more: 'أكثر', remove: 'إزالة', total: 'المجموع',
+    bag: 'السلة', bagEmpty: 'سلتك فارغة.', add: 'أضف إلى السلة', added: 'أُضيف إلى سلتك', openBag: 'عرض السلة', size: 'المقاس', size2: 'الحجم', color: 'اللون',
+    needSize: 'اختر المقاس أولاً', needSize2: 'اختر الحجم أولاً', needColor: 'اختر اللون أولاً', amount: 'الكمية', less: 'أقل', more: 'أكثر', remove: 'إزالة', total: 'المجموع',
     demo: 'سعر تجريبي', demoNote: 'هذا سعر تجريبي. المحل يؤكد السعر الحقيقي.', ask: 'اسأل عن السعر', askNote: 'مع منتجات بلا سعر', off: 'خصم {n}%',
     orderWa: 'اطلب عبر واتساب', orderIg: 'اطلب عبر إنستغرام', sendWa: 'أرسل الطلب عبر واتساب', sendIg: 'أرسل الطلب عبر إنستغرام', askWa: 'اسأل عبر واتساب', askIg: 'اسأل عبر إنستغرام',
     waNote: 'يفتح واتساب وطلبك مكتوب وجاهز. لا تدفع شيئاً هنا.', igNote: 'ننسخ طلبك لتلصقه في محادثة إنستغرام. لا تدفع شيئاً هنا.',
@@ -157,7 +157,7 @@ function report(items, code, buyer = {}) {
   if (editing) return;
   fetch(`${base}order`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: buyer.name, phone: buyer.phone, area: buyer.area, note: buyer.note, items }) }).catch(() => {});
 }
-const options = x => [x.size && `${t('size')} ${x.size}`, x.color && colorName(x.color)].filter(Boolean).join(', ');
+const options = x => [x.size && `${sizeText([x.size])} ${x.size}`, x.color && colorName(x.color)].filter(Boolean).join(', ');
 function orderText(items, code, buyer = {}) {
   const line = (x, i) => {
     const p = byId.get(x.id);
@@ -284,7 +284,7 @@ const rows = n => ({ 8: look === 'clean' ? [6, 3, 3, 3, 3, 4, 4, 4] : [3, 3, 3, 
 const shelf = list => h`<div class="grid shelf${list.length % 2 ? ' odd' : ''}">${list.map((p, i) => h`<div class="cell${rows(list.length)[i] === 6 && list.length > 4 ? ' big' : ''}" style="--span:${rows(list.length)[i]}">${card(p)}</div>`)}</div>`;
 const grid = list => h`<div class="grid">${list.map((p, i) => h`<div class="cell">${card(p, i < 4)}</div>`)}</div>`;
 const choices = p => h`${p.colors ? h`<fieldset class="colors" ${at('colors')}><legend>${t('color')}</legend>${p.colors.map(c => h`<label class="chip"><input type="radio" name="color-${p.id}" value="${c}" ${p.colors.length === 1 ? h`checked` : ''}>${dot(c)}${colorName(c)}</label>`)}</fieldset>` : ''}
-  ${p.sizes ? h`<fieldset class="sizes" ${at('sizes')}><legend>${t('size')}</legend>${p.sizes.map(s => h`<label class="chip"><input type="radio" name="size-${p.id}" value="${s}" ${p.sizes.length === 1 ? h`checked` : ''}>${s}</label>`)}</fieldset>` : ''}`;
+  ${p.sizes ? h`<fieldset class="sizes" ${at('sizes')}><legend>${sizeText(p.sizes)}</legend>${p.sizes.map(s => h`<label class="chip"><input type="radio" name="size-${p.id}" value="${s}" ${p.sizes.length === 1 ? h`checked` : ''}>${s}</label>`)}</fieldset>` : ''}`;
 const facts = () => ['delivery', 'payment', 'exchange'].map(k => ({ key: k, icon: { delivery: 'truck', payment: 'cash', exchange: 'swap' }[k], title: t(k), text: k === 'delivery' ? delivery() : own(D, k) })).filter(f => f.text);
 const contactLinks = () => [
   D.whatsapp && ['whatsapp', chat(t('hiEmpty', { name: own(D, 'name') })), 'WhatsApp'], D.instagram && ['instagram', `https://www.instagram.com/${D.instagram}/`, '@' + D.instagram],
@@ -372,8 +372,13 @@ function home() {
 // ---- Collection ----
 const sizesOf = list => [...new Set(list.flatMap(p => p.sizes ?? []))];
 const colorsOf = list => [...new Map(list.flatMap(p => p.colors ?? []).map(c => [c.toLowerCase(), c])).values()];
-const order = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', '6XL'];
-const bySize = (a, b) => { const x = order.indexOf(a.toUpperCase()), y = order.indexOf(b.toUpperCase()); return x >= 0 && y >= 0 ? x - y : x >= 0 ? -1 : y >= 0 ? 1 : (parseFloat(a) || 999) - (parseFloat(b) || 999) || a.localeCompare(b); };
+const letters = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', '6XL'];
+// How much is in a bottle, a cup or a box. Arabic has another word for that than for the size of clothes.
+const cups = ['mini', 'small', 'regular', 'medium', 'large'], amount = /\d\s*(ml|cl|l|oz|g|gr|kg|pcs|pieces|مل|ل|غ|كغ|قطع|قطعة)$/i;
+const sizeText = (sizes, key = 'size') => t(lang === 'ar' && sizes.filter(s => amount.test(s) || cups.includes(s.toLowerCase())).length > sizes.length / 2 ? key + '2' : key);
+// Letters, then cups, then numbers, where 1 kg is more than 250 g.
+const rank = s => { const i = letters.indexOf(s.toUpperCase()), n = cups.indexOf(s.toLowerCase()); return i >= 0 ? i - 99 : n >= 0 ? n - 9 : (parseFloat(s) || 1e6) * (/\d\s*(kg|l|كغ|ل)$/i.test(s) ? 1000 : /\d\s*cl$/i.test(s) ? 10 : 1); };
+const bySize = (a, b) => rank(a) - rank(b) || a.localeCompare(b);
 function choose(params) {
   const q = params.get('q') ?? '', many = key => (params.get(key) ?? '').split('|').filter(Boolean);
   const type = params.get('type') ?? '', size = many('size'), color = many('color').map(c => c.toLowerCase()), max = +params.get('max') || 0, sale = params.has('sale'), sort = params.get('sort') ?? '';
@@ -386,7 +391,7 @@ function choose(params) {
 function filters(c) {
   const sizes = sizesOf(c.pool).sort(bySize), colors = colorsOf(c.pool), prices = c.pool.map(p => p.price).filter(n => n != null), low = Math.min(...prices), high = Math.max(...prices);
   const step = high > 5000 ? 10000 : high > 200 ? 10 : 1, top = Math.ceil(high / step) * step, bottom = Math.floor(low / step) * step;
-  return h`<form class="filters">${sizes.length > 1 ? h`<fieldset><legend>${t('size')}</legend><div class="chips">${sizes.map(s => h`<label class="chip"><input type="checkbox" name="size" value="${s}" ${c.size.includes(s) ? h`checked` : ''}>${s}</label>`)}</div></fieldset>` : ''}
+  return h`<form class="filters">${sizes.length > 1 ? h`<fieldset><legend>${sizeText(sizes)}</legend><div class="chips">${sizes.map(s => h`<label class="chip"><input type="checkbox" name="size" value="${s}" ${c.size.includes(s) ? h`checked` : ''}>${s}</label>`)}</div></fieldset>` : ''}
     ${colors.length > 1 ? h`<fieldset><legend>${t('color')}</legend><div class="chips">${colors.map(x => h`<label class="chip"><input type="checkbox" name="color" value="${x}" ${c.color.includes(x.toLowerCase()) ? h`checked` : ''}>${dot(x)}${colorName(x)}</label>`)}</div></fieldset>` : ''}
     ${top > bottom ? h`<fieldset><legend>${t('price')}</legend><label class="range"><output>${t('upTo', { n: money(c.max || top) })}</output><input type="range" name="max" min="${bottom + step}" max="${top}" step="${step}" value="${c.max || top}" aria-label="${t('price')}"></label></fieldset>` : ''}
     ${c.pool.some(p => p.old_price) && c.pool.some(p => !p.old_price) ? h`<label class="check"><input type="checkbox" name="sale" ${c.sale ? h`checked` : ''}>${t('sale')}</label>` : ''}
@@ -448,7 +453,7 @@ function chosen(button) {
   box.classList.remove('ask'); void box.offsetWidth; box.classList.add('ask');
   box.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
   $('input', box).focus({ preventScroll: true });
-  toast(t(missing === 'size' ? 'needSize' : 'needColor'));
+  toast(missing === 'size' ? sizeText(p.sizes, 'needSize') : t('needColor'));
   return null;
 }
 function zoom(p, i) {
