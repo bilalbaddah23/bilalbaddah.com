@@ -9,3 +9,6 @@ document.querySelectorAll('.reveal-pass').forEach(button=>{
 });
 const form=document.querySelector('form');
 form?.addEventListener('submit',()=>{const b=form.querySelector('[type=submit]');b.disabled=true;b.textContent='Signing in…'});
+// The codes only fit when both clocks are right.
+const clock=document.querySelector('[data-time]');
+if(clock&&Math.abs(Date.now()-clock.dataset.time)>45000)clock.hidden=false;

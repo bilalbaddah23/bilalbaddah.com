@@ -22,7 +22,7 @@ var keys = builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
 if (OperatingSystem.IsWindows()) keys.ProtectKeysWithDpapi(protectToLocalMachine: true);
 
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
+var signIn = builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
 {
     o.Cookie.Name = "bb_admin";
     o.Cookie.Path = "/";
@@ -39,19 +39,27 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         return Task.CompletedTask;
     };
     o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode = 403; return Task.CompletedTask; };
-    // A password change or reset gives the account a new stamp, which signs out every older session.
     o.Events.OnValidatePrincipal = async c =>
     {
         var who = c.Principal!;
         var account = Access.IsOwner(who) ? admins.Load()
             : Access.ShopOf(who) is { } slug ? c.HttpContext.RequestServices.GetRequiredService<ShopCatalog>().Find(slug)?.Login : null;
-        if (account is null || !account.Matches(who.Identity?.Name) || who.FindFirstValue("stamp") != account.Stamp)
+        if (account?.Is(who) != true)
         {
             c.RejectPrincipal();
             await c.HttpContext.SignOutAsync();
         }
     };
 });
+foreach (var (name, time) in new[] { (SecondStep.Code, TimeSpan.FromMinutes(10)), (SecondStep.Device, TimeSpan.FromDays(30)) })
+    signIn.AddCookie(name, o =>
+    {
+        o.Cookie.Name = "bb_" + name;
+        o.Cookie.Path = "/admin/login";
+        o.Cookie.SameSite = SameSiteMode.Strict;
+        o.ExpireTimeSpan = time;
+        o.SlidingExpiration = false;
+    });
 builder.Services.AddAuthorization(o => o.AddPolicy(Access.Owner, p => p.RequireClaim("role", Access.Owner)));
 builder.Services.AddAntiforgery(o =>
 {
@@ -65,7 +73,9 @@ builder.Services.AddAntiforgery(o =>
 builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(180));
 builder.Services.AddHttpsRedirection(o => o.RedirectStatusCode = StatusCodes.Status301MovedPermanently);
 builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
-builder.Services.AddSingleton(sp => new SignInPage(root, admins, sp.GetRequiredService<ShopCatalog>(), sp.GetRequiredService<IAntiforgery>()));
+builder.Services.AddSingleton(admins);
+builder.Services.AddSingleton<SecondStep>();
+builder.Services.AddSingleton(sp => new SignInPage(root, admins, sp.GetRequiredService<SecondStep>(), sp.GetRequiredService<ShopCatalog>(), sp.GetRequiredService<IAntiforgery>()));
 builder.Services.AddSingleton(sp => new ShopCatalog(dataDir, Folder("Shops:Path", "..", "shops"), sp.GetRequiredService<ILogger<ShopCatalog>>()));
 builder.Services.AddSingleton(new ShopDesign(Path.Combine(root, "Shop"), builder.Environment.IsDevelopment()));
 builder.Services.AddSingleton(sp => new Visits(dataDir, sp.GetRequiredService<ILogger<Visits>>()));
@@ -85,7 +95,10 @@ var shops = app.Services.GetRequiredService<ShopCatalog>();
 var site = app.Services.GetRequiredService<ShopSite>();
 var domains = app.Services.GetRequiredService<OwnDomains>();
 var health = app.Services.GetRequiredService<Health>();
-var wrongPasswords = new Attempts(10, TimeSpan.FromMinutes(15));
+var second = app.Services.GetRequiredService<SecondStep>();
+var signInPage = app.Services.GetRequiredService<SignInPage>();
+var wrongPasswords = new Attempts(10, TimeSpan.FromMinutes(15));    // from one address
+var wrongCodes = new Attempts(30, TimeSpan.FromDays(1));            // from everywhere together: who types a code knows the password
 admins.OnError = e => log.LogError(e, "Cannot read the dashboard account {Path}", admins.FilePath);
 if (admins.Load() is null) log.LogWarning("No usable dashboard account in {Path} ({Problem})", admins.FilePath, admins.Problem);
 
@@ -171,29 +184,43 @@ string[] look = ["GET", "HEAD"];    // alarm services often only ask for the HEA
 app.MapMethods("/", look, () => Results.Redirect("/admin"));
 
 // ---- Sign-in ----
-app.MapMethods("/admin/login", look, async (HttpContext ctx, SignInPage page) =>
+async Task Refuse(HttpContext ctx, int status, string? message, string username = "", bool code = false)
 {
-    if (ctx.User.Identity?.IsAuthenticated == true) { ctx.Response.Redirect(SignInPage.SafeNext(ctx.Request.Query["next"]) ?? "/admin"); return; }
-    await page.Show(ctx);
+    ctx.Response.StatusCode = status;
+    await signInPage.Show(ctx, message, username, code);
+}
+// What both sign-in pages check first. When it answers false, the page is already shown again.
+async Task<bool> MayTry(HttpContext ctx, bool code = false)
+{
+    if (!SignInPage.Secure(ctx)) { await Refuse(ctx, 403, null, code: code); return false; }
+    try { await ctx.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(ctx); }
+    catch (AntiforgeryValidationException) { await Refuse(ctx, 400, "The sign-in form expired. Please try again.", code: code); return false; }
+    if (wrongPasswords.Take(Attempts.From(ctx))) return true;
+    log.LogWarning("Too many failed sign-ins from {Address}", ctx.Connection.RemoteIpAddress);
+    ctx.Response.Headers.RetryAfter = "900";
+    await Refuse(ctx, 429, $"Too many wrong {(code ? "codes" : "passwords")}. Wait 15 minutes and try again.", code: code);
+    return false;
+}
+void GoTo(HttpContext ctx, string path)
+{
+    ctx.Response.StatusCode = StatusCodes.Status303SeeOther;
+    ctx.Response.Headers.Location = path;
+}
+async Task Enter(HttpContext ctx, ClaimsPrincipal who, string? next)
+{
+    await ctx.SignInAsync(who);
+    log.LogInformation("Dashboard sign-in from {Address} ({Shop})", ctx.Connection.RemoteIpAddress, Access.ShopOf(who) ?? "owner");
+    GoTo(ctx, SignInPage.SafeNext(next) ?? "/admin");
+}
+
+app.MapMethods("/admin/login", look, async (HttpContext ctx) =>
+{
+    if (ctx.User.Identity?.IsAuthenticated == true) ctx.Response.Redirect(SignInPage.SafeNext(ctx.Request.Query["next"]) ?? "/admin");
+    else await signInPage.Show(ctx);
 });
-app.MapPost("/admin/login", async (HttpContext ctx, IAntiforgery antiforgery, SignInPage page) =>
+app.MapPost("/admin/login", async (HttpContext ctx) =>
 {
-    if (!SignInPage.Secure(ctx)) { ctx.Response.StatusCode = 403; await page.Show(ctx); return; }
-    try { await antiforgery.ValidateRequestAsync(ctx); }
-    catch (AntiforgeryValidationException)
-    {
-        ctx.Response.StatusCode = 400;
-        await page.Show(ctx, "The sign-in form expired. Please try again.");
-        return;
-    }
-    if (!wrongPasswords.Take(ctx))
-    {
-        log.LogWarning("Too many failed sign-ins from {Address}", ctx.Connection.RemoteIpAddress);
-        ctx.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-        ctx.Response.Headers.RetryAfter = "900";
-        await page.Show(ctx, "Too many wrong passwords. Wait 15 minutes and try again.");
-        return;
-    }
+    if (!await MayTry(ctx)) return;
     var form = await ctx.Request.ReadFormAsync();
     var username = form["username"].ToString().Trim();
     var password = form["password"].ToString();
@@ -206,15 +233,50 @@ app.MapPost("/admin/login", async (HttpContext ctx, IAntiforgery antiforgery, Si
     if (account is null || !passwordOk || !account.Matches(username))
     {
         log.LogWarning("Failed dashboard sign-in from {Address}", ctx.Connection.RemoteIpAddress);
-        ctx.Response.StatusCode = 401;
-        await page.Show(ctx, "Incorrect username or password.", username);
+        await Refuse(ctx, 401, "Incorrect username or password.", username);
         return;
     }
-    wrongPasswords.GiveBack(ctx);
-    await SignIn(ctx, account, shop?.Slug, password.Length < 10);
-    log.LogInformation("Dashboard sign-in from {Address} ({Shop})", ctx.Connection.RemoteIpAddress, shop?.Slug ?? "owner");
-    ctx.Response.StatusCode = StatusCodes.Status303SeeOther;
-    ctx.Response.Headers.Location = SignInPage.SafeNext(form["next"]) ?? "/admin";
+    wrongPasswords.GiveBack(Attempts.From(ctx));
+    var who = Who(account, shop?.Slug, password.Length < 10);
+    // With the two-step sign-in on, the password only opens the page that asks for the code.
+    if (account.Second is not null && !account.Is((await ctx.AuthenticateAsync(SecondStep.Device)).Principal))
+    {
+        await ctx.SignInAsync(SecondStep.Code, who);
+        GoTo(ctx, "/admin/login/code" + (SignInPage.SafeNext(form["next"]) is { } next ? QueryString.Create("next", next) : ""));
+    }
+    else await Enter(ctx, who, form["next"]);
+});
+
+// Who typed the right password in the last ten minutes and still has to type the code.
+async Task<ClaimsPrincipal?> Halfway(HttpContext ctx) =>
+    (await ctx.AuthenticateAsync(SecondStep.Code)).Principal is { } who && admins.Load() is { Second: not null } account && account.Is(who) ? who : null;
+
+app.MapMethods("/admin/login/code", look, async (HttpContext ctx) =>
+{
+    if (ctx.User.Identity?.IsAuthenticated == true || await Halfway(ctx) is null) ctx.Response.Redirect("/admin/login");
+    else await signInPage.Show(ctx, code: true);
+});
+app.MapPost("/admin/login/code", async (HttpContext ctx) =>
+{
+    if (await Halfway(ctx) is not { } who) { GoTo(ctx, "/admin/login"); return; }
+    if (!await MayTry(ctx, code: true)) return;
+    var form = await ctx.Request.ReadFormAsync();
+    var digits = TwoStep.Digits(form["code"]);
+    // Somebody who knows the password could guess from many addresses, or lock the owner out with wrong codes. So six
+    // digits have a limit for everyone together, and a backup code, which is too long to guess, still works after that.
+    var (stamp, fromApp) = (who.FindFirstValue("stamp")!, digits.Length == 6);
+    if (fromApp && !wrongCodes.Take(stamp)) { await Refuse(ctx, 429, "Too many wrong codes today. Type a backup code.", code: true); return; }
+    if (!second.Use(digits))
+    {
+        log.LogWarning("Wrong sign-in code from {Address}", ctx.Connection.RemoteIpAddress);
+        await Refuse(ctx, 401, "This code is wrong or was used already. Type the one that the app shows now.", code: true);
+        return;
+    }
+    wrongPasswords.GiveBack(Attempts.From(ctx));
+    if (fromApp) wrongCodes.GiveBack(stamp);
+    await ctx.SignOutAsync(SecondStep.Code);
+    if (form.ContainsKey("device")) await ctx.SignInAsync(SecondStep.Device, who, new AuthenticationProperties { IsPersistent = true });
+    await Enter(ctx, who, form["next"]);
 });
 
 app.MapPost("/admin/logout", async (HttpContext ctx, IAntiforgery antiforgery) =>
@@ -256,26 +318,49 @@ signedIn.AddEndpointFilter(async (c, next) =>
     }
 });
 
-signedIn.MapGet("/session", (HttpContext ctx, IAntiforgery antiforgery) =>
-    Results.Json(new { user = ctx.User.Identity?.Name, shop = Access.ShopOf(ctx.User), weak = ctx.User.HasClaim(c => c.Type == "weak"), csrf = antiforgery.GetAndStoreTokens(ctx).RequestToken }));
+signedIn.MapGet("/session", (HttpContext ctx, IAntiforgery antiforgery) => Results.Json(new
+{
+    user = ctx.User.Identity?.Name, shop = Access.ShopOf(ctx.User), weak = ctx.User.HasClaim(c => c.Type == "weak"), csrf = antiforgery.GetAndStoreTokens(ctx).RequestToken,
+    backupCodes = Access.IsOwner(ctx.User) ? second.Of(admins.Load())?.Backup.Length : null, wrongCodes = wrongCodes.Count(ctx.User.FindFirstValue("stamp") ?? ""), time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+}));
+
+// Important changes ask for the password once more. Answers what is wrong with it, or nothing.
+IResult? WrongPassword(HttpContext ctx, AdminAccount? account, string? password)
+{
+    if (!wrongPasswords.Take(Attempts.From(ctx))) return Api.Problem("Too many wrong passwords. Wait 15 minutes and try again.", 429);
+    if (account?.Verify(password ?? "") != true) return Api.Problem("Your current password is incorrect.");
+    wrongPasswords.GiveBack(Attempts.From(ctx));
+    return null;
+}
 
 signedIn.MapPost("/password", async (HttpContext ctx, PasswordChange body) =>
 {
     var shop = Access.ShopOf(ctx.User);
     var account = shop is null ? admins.Load() : shops.Find(shop)?.Login;
-    if (!wrongPasswords.Take(ctx)) return Api.Problem("Too many wrong passwords. Wait 15 minutes and try again.", 429);
-    if (account is null || !account.Verify(body.Current ?? "")) return Api.Problem("Your current password is incorrect.");
-    wrongPasswords.GiveBack(ctx);
+    if (WrongPassword(ctx, account, body.Current) is { } wrong) return wrong;
     var next = body.Next ?? "";
     if (next.Length is < 10 or > 256) return Api.Problem("Use at least 10 characters for the new password.");
     if (next == body.Current) return Api.Problem("Choose a password you haven't used here.");
-    var updated = AdminAccount.Create(account.Username, next);
-    if (shop is null) admins.Save(updated);
-    else if (shops.SetLogin(shop, updated) is { } problem) return Api.Problem(problem);
-    await SignIn(ctx, updated, shop);
+    var updated = AdminAccount.Create(account!.Username, next);
+    var problem = shop is not null ? shops.SetLogin(shop, updated) : admins.Change(now => updated with { Second = now.Second }) is null ? "Something went wrong. Try again." : null;
+    if (problem is not null) return Api.Problem(problem);
+    await ctx.SignInAsync(Who(updated, shop));
     log.LogInformation("Dashboard password changed by {User}", account.Username);
     return Results.Json(new { ok = true });
 });
+
+// The two-step sign-in: "on" with the key that the phone got and a code from it, "off", or "codes" for new backup codes.
+signedIn.MapPost("/two-step", async (HttpContext ctx, TwoStepChange body) =>
+{
+    var account = admins.Load();
+    if (WrongPassword(ctx, account, body.Password) is { } wrong) return wrong;
+    var next = body.Do == "on" ? TwoStep.Start(body.Key, body.Code) : body.Do == "codes" ? second.Of(account)?.WithNewBackup() : null;
+    if (next is null && body.Do != "off") return Api.Problem("This code is wrong or too old. Type the one that the app shows now.");
+    if (second.Set(next) is not { } updated) return Api.Problem("Something went wrong. Try again.");
+    await ctx.SignInAsync(Who(updated, null, body.Password!.Length < 10));
+    log.LogInformation("Two-step sign-in: {Change}", body.Do);
+    return Results.Json(new { codes = next?.Backup });
+}).RequireAuthorization(Access.Owner);
 
 EditorApi.Map(signedIn, app.Services);
 Api.Map(signedIn.MapGroup("").RequireAuthorization(Access.Owner), app.Services, admins);
@@ -287,9 +372,10 @@ app.MapFallback("{*path}", (HttpContext ctx) =>
 app.Run();
 return 0;
 
-static Task SignIn(HttpContext ctx, AdminAccount account, string? shop, bool weak = false) => ctx.SignInAsync(
-    new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, account.Username), new Claim("stamp", account.Stamp), shop is null ? new("role", Access.Owner) : new("shop", shop),
-        .. weak ? [new Claim("weak", "1")] : Array.Empty<Claim>()], CookieAuthenticationDefaults.AuthenticationScheme)),
-    new AuthenticationProperties { IsPersistent = false });
+// What a sign-in cookie says. "weak" is for the note about a short password.
+static ClaimsPrincipal Who(AdminAccount account, string? shop, bool weak = false) => new(new ClaimsIdentity(
+    [new Claim(ClaimTypes.Name, account.Username), new Claim("stamp", account.Stamp), shop is null ? new("role", Access.Owner) : new("shop", shop), .. weak ? [new Claim("weak", "1")] : Array.Empty<Claim>()],
+    CookieAuthenticationDefaults.AuthenticationScheme));
 
 record PasswordChange(string? Current, string? Next);
+record TwoStepChange(string? Password, string? Do, string? Key, string? Code);

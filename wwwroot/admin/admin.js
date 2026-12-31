@@ -1,6 +1,7 @@
 // The WebBloom dashboard: the demos, the real websites of clients, the old websites on the server, and a few settings.
 import { $, h, some, date, when, photo, session, start as signIn, api, toast, attempt, ask, dialog, copy, signOut } from './common.js';
 import { makeReal, newWebsite, realPage } from './real.js';
+import { clockProblem, twoStep } from './two-step.js';
 
 const main = $('main');
 const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
@@ -49,8 +50,8 @@ async function loadShops() {
 }
 // Only when something is wrong. The server looks at itself every minute.
 function drawWarnings() {
-  const box = $('#warnings');
-  if (box) box.innerHTML = h`${problems.map(p => h`<p class="notice">${p}</p>`)}${session.weak ? h`<p class="notice">Your password is short, so it is easy to guess. It opens every website here. <a href="#settings">Choose a longer one</a></p>` : ''}`;
+  const box = $('#warnings'), { wrongCodes } = session, clock = session.backupCodes != null && clockProblem();
+  if (box) box.innerHTML = h`${[...problems, ...clock ? [clock] : []].map(p => h`<p class="notice">${p}</p>`)}${wrongCodes > 4 ? h`<p class="notice">In the last 24 hours, somebody typed your right password and then ${wrongCodes} wrong codes. If that was not you, <a href="#settings">choose a new password</a>.</p>` : ''}${session.weak ? h`<p class="notice">Your password is short, so it is easy to guess. It opens every website here. <a href="#settings">Choose a longer one</a></p>` : ''}`;
 }
 async function showDemos() {
   main.innerHTML = h`<div class="head"><h1>Demos</h1><button type="button" class="btn" data-new>New demo by hand</button></div><div id="warnings"></div>
@@ -267,7 +268,9 @@ async function showSettings() {
       <label>Current password<input name="current" type="password" autocomplete="current-password" required maxlength="256"></label>
       <label>New password<input name="next" type="password" autocomplete="new-password" required minlength="10" maxlength="256"></label>
       <p class="hint">At least 10 characters. Other devices are signed out.</p><button class="btn main">Change password</button></form>
+    <section id="two-step" class="card"></section>
     <section class="card"><h2>Security certificates</h2><div id="certificates">Checking…</div></section>`;
+  twoStep($('#two-step'));
   const { watched, soon, certificates = [] } = await api('/server').catch(() => ({})), el = $('#certificates');
   if (!el) return;
   const works = watched && Date.now() - new Date(watched) < 36e5;

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -6,7 +7,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
 
-sealed record AdminAccount(string Username, string Salt, string Hash, int Iterations, string Stamp)
+// Second is the owner's two-step sign-in, encrypted (see TwoStep.cs).
+sealed record AdminAccount(string Username, string Salt, string Hash, int Iterations, string Stamp, string? Second = null)
 {
     static readonly Lazy<AdminAccount> dummy = new(() => Create("-", Convert.ToBase64String(RandomNumberGenerator.GetBytes(18))));
     public static AdminAccount Dummy => dummy.Value;
@@ -15,9 +17,9 @@ sealed record AdminAccount(string Username, string Salt, string Hash, int Iterat
     {
         var salt = RandomNumberGenerator.GetBytes(16);
         var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, 32);
-        return new(username, Convert.ToBase64String(salt), Convert.ToBase64String(hash), iterations,
-            Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)));
+        return new(username, Convert.ToBase64String(salt), Convert.ToBase64String(hash), iterations, NewStamp());
     }
+    public static string NewStamp() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
 
     public bool Verify(string password)
     {
@@ -32,6 +34,9 @@ sealed record AdminAccount(string Username, string Salt, string Hash, int Iterat
 
     public bool Matches(string? username) => username is not null &&
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(username.Trim().ToLowerInvariant()), Encoding.UTF8.GetBytes(Username.ToLowerInvariant()));
+
+    // A changed password or two-step sign-in gives the account a new stamp, so older cookies don't count any more.
+    public bool Is(ClaimsPrincipal? who) => who is not null && Matches(who.Identity?.Name) && who.FindFirstValue("stamp") == Stamp;
 }
 
 sealed class AdminStore(string path)
@@ -58,33 +63,47 @@ sealed class AdminStore(string path)
     }
 
     public void Save(AdminAccount account) => Files.WriteJson(path, account);
+
+    // One change at a time, so two requests at the same moment can't use the same code. Answers nothing when nothing changed.
+    public AdminAccount? Change(Func<AdminAccount, AdminAccount?> change)
+    {
+        lock (gate)
+        {
+            if (Load() is not { } account || change(account) is not { } updated) return null;
+            Save(updated);
+            return updated;
+        }
+    }
+    readonly Lock gate = new();
 }
 
-// Wrong passwords per address. An attempt counts before the password is checked, so a thousand at the same moment
-// don't get around the limit, and is given back when the password was right.
+// Wrong passwords and codes. An attempt counts before it is checked, so a thousand at the same moment don't get around
+// the limit, and is given back when it was right.
 sealed class Attempts(int most, TimeSpan window)
 {
     readonly Dictionary<string, (int Count, DateTime Since)> all = [];
     readonly Lock gate = new();
-    static string Who(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "";
+    public static string From(HttpContext ctx) => ctx.Connection.RemoteIpAddress?.ToString() ?? "";
 
-    public bool Take(HttpContext ctx)
+    public bool Take(string who)
     {
         lock (gate)
         {
             var now = DateTime.UtcNow;
             if (all.Count > 10_000) foreach (var old in all.Where(x => now - x.Value.Since > window).Select(x => x.Key).ToList()) all.Remove(old);
-            var (count, since) = all.GetValueOrDefault(Who(ctx));
+            var (count, since) = all.GetValueOrDefault(who);
             if (now - since > window) (count, since) = (0, now);
             if (count >= most) return false;
-            all[Who(ctx)] = (count + 1, since);
+            all[who] = (count + 1, since);
             return true;
         }
     }
-    public void GiveBack(HttpContext ctx) { lock (gate) if (all.TryGetValue(Who(ctx), out var x) && x.Count > 0) all[Who(ctx)] = (x.Count - 1, x.Since); }
+    public void GiveBack(string who) { lock (gate) if (all.TryGetValue(who, out var x) && x.Count > 0) all[who] = (x.Count - 1, x.Since); }
+    public int Count(string who) { lock (gate) return all.TryGetValue(who, out var x) && DateTime.UtcNow - x.Since <= window ? x.Count : 0; }
 }
 
-// "dotnet Portfolio.dll --set-admin [username]" creates or resets the dashboard account.
+// "dotnet Portfolio.dll --set-admin [username]" creates or resets the dashboard account. It also turns the two-step
+// sign-in off, for when the phone and the backup codes are lost.
 static class AdminSetup
 {
     public static int Run(AdminStore store, string? username)
@@ -105,8 +124,9 @@ static class AdminSetup
             if (Secret("Repeat password: ") != password) { Console.Error.WriteLine("The passwords don't match."); return 2; }
         }
         if (password.Length is < 8 or > 256) { Console.Error.WriteLine("Use 8-256 characters for the password."); return 2; }
+        var twoStep = store.Load()?.Second is not null;
         store.Save(AdminAccount.Create(username, password));
-        Console.WriteLine($"Saved {store.FilePath}. Older dashboard sessions are signed out.");
+        Console.WriteLine($"Saved {store.FilePath}. Older dashboard sessions are signed out.{(twoStep ? " The two-step sign-in is off now. Turn it on again in Settings." : "")}");
         return 0;
     }
 
@@ -124,7 +144,7 @@ static class AdminSetup
     }
 }
 
-sealed class SignInPage(string root, AdminStore admins, ShopCatalog shops, IAntiforgery antiforgery)
+sealed class SignInPage(string root, AdminStore admins, SecondStep second, ShopCatalog shops, IAntiforgery antiforgery)
 {
     readonly string template = File.ReadAllText(Path.Combine(root, "Content", "login.html"));
 
@@ -136,25 +156,27 @@ sealed class SignInPage(string root, AdminStore admins, ShopCatalog shops, IAnti
         next is { Length: > 0 and < 2000 } && next[0] == '/' && !next.StartsWith("//") && !next.StartsWith("/\\") && !next.Any(char.IsControl)
             ? next : null;
 
-    public async Task Show(HttpContext ctx, string? message = null, string username = "")
+    // The page that asks for the password, or with "code" the one after it that asks for the code.
+    public async Task Show(HttpContext ctx, string? message = null, string username = "", bool code = false)
     {
         string E(string s) => HtmlEncoder.Default.Encode(s);
-        var html = template;
+        const string reset = "On the server, open the site folder and run: dotnet Portfolio.dll --set-admin bilaladmin";
         var client = shops.ByHost(ctx.Request.Host.Host)?.Shop;
         var account = client is null ? admins.Load() : client.Login;
-        if (!Secure(ctx)) message = "For your security, sign-in only works over HTTPS. Open the https:// address of this site.";
-        else if (account is null) message = admins.Problem switch
-        {
-            "unreadable" => "The site can't open its account file (App_Data\\admin.json). Run the install script again to fix the folder permissions.",
-            "invalid" => "The account file is damaged. On the server, open the site folder and run: dotnet Portfolio.dll --set-admin bilaladmin",
-            _ => "The dashboard account isn't set up yet. On the server, open the site folder and run: dotnet Portfolio.dll --set-admin bilaladmin",
-        };
-        if (!Secure(ctx) || account is null)
-            html = Regex.Replace(html, "<!--form-->.*?<!--/form-->", "", RegexOptions.Singleline);
-        else
-            html = html.Replace("{{csrf}}", E(antiforgery.GetAndStoreTokens(ctx).RequestToken ?? "")).Replace("{{username}}", E(username))
+        var problem = !Secure(ctx) ? "For your security, sign-in only works over HTTPS. Open the https:// address of this site."
+            : account is null ? admins.Problem switch
+            {
+                "unreadable" => "The site can't open its account file (App_Data\\admin.json). Run the install script again to fix the folder permissions.",
+                "invalid" => $"The account file is damaged. {reset}",
+                _ => $"The dashboard account isn't set up yet. {reset}",
+            }
+            : code && second.Of(account) is null ? $"The server can't check your codes any more. {reset}" : null;
+        var html = Regex.Replace(template, problem is not null ? "<!--(form|code)-->.*<!--/(form|code)-->" : code ? "<!--form-->.*<!--/form-->" : "<!--code-->.*<!--/code-->", "", RegexOptions.Singleline);
+        if (problem is null)
+            html = html.Replace("{{csrf}}", E(antiforgery.GetAndStoreTokens(ctx).RequestToken ?? "")).Replace("{{username}}", E(username)).Replace("{{time}}", $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}")
                 .Replace("{{next}}", E(SafeNext(ctx.Request.HasFormContentType ? (await ctx.Request.ReadFormAsync())["next"] : ctx.Request.Query["next"]) ?? ""));
-        html = html.Replace("{{title}}", E("Sign in to " + (client?.Info.Name ?? "WebBloom"))).Replace("{{logo}}", client is null ? "<img src=\"/admin/bb.svg\" alt=\"\" width=\"66\" height=\"36\">\n" : "").Replace("{{notice}}", message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>");
+        else message = problem;
+        html = html.Replace("{{title}}", E(code ? "Type the code from your phone" : "Sign in to " + (client?.Info.Name ?? "WebBloom"))).Replace("{{logo}}", client is null ? "<img src=\"/admin/bb.svg\" alt=\"\" width=\"66\" height=\"36\">\n" : "").Replace("{{notice}}", message is null ? "" : $"<p class=\"notice\" role=\"alert\">{E(message)}</p>");
         ctx.Response.ContentType = "text/html; charset=utf-8";
         await ctx.Response.WriteAsync(html);
     }

@@ -22,7 +22,10 @@ export const photo = (base, src, version) => `${base}${src.split('/').map(encode
 // ---- The server ----
 // An error with "away" means that the website didn't answer at all, for example because it is just starting again.
 export const session = {};                  // user, shop (only for a client) and the token for changes
-export const start = async () => Object.assign(session, await api('/session'));
+export async function start() {
+  Object.assign(session, await api('/session'));
+  session.clock = session.time - Date.now();
+}
 export const on = { signedOut() { location.href = '/admin/login'; } };
 export async function api(path, body, again) {
   const file = body instanceof Blob;

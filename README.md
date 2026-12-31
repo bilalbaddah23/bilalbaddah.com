@@ -67,7 +67,7 @@ Only `name` and `products` are needed. Anything else can be left out.
 - **Demos**: add, edit and update shops, set a status, write notes, send a message, delete.
 - **Real websites**: the clients. Each one shows its orders, own domain, sign-in, last backup, visits and the day of the next payment.
 - **Old websites**: the older websites on the same server. Tick them and press Delete.
-- **Settings**: the alarm on your phone, the texts of the messages, the password, and the dates of the security certificates.
+- **Settings**: the alarm on your phone, the texts of the messages, the password, the two-step sign-in, and the dates of the security certificates.
 
 Opening WhatsApp or Instagram for a new shop changes its status to “Message sent”. **I didn't send it** puts that right. A shop that didn't answer after three days appears under **Write again**, with a second text that is ready to send. Nothing is sent by itself.
 
@@ -106,6 +106,17 @@ The website looks at itself every minute: free space on the disk (at least 2 GB)
 
 `/health` answers `200 OK`, or `503` when something is wrong. It gives no details to strangers. A free alarm service such as UptimeRobot can ask this address every five minutes and ring your phone. It also notices when the whole server is down.
 
+### Two-step sign-in
+
+Turn it on under **Settings → Two-step sign-in**. After the password, the dashboard then also asks for a code from an app on your phone: Passwords on an iPhone, Google Authenticator or Microsoft Authenticator. It is only for the owner. Clients sign in as before.
+
+- **Don't ask on this device for 30 days** is for your own phone and computer. A new password, or a change to the two-step sign-in, makes every device ask once more.
+- **Without your phone**, type one of the eight backup codes. Each one works once. Keep them somewhere else than on the phone.
+- **New phone**: turn it off, then on again with the new phone.
+- **No phone and no backup codes**: open the site folder on the server and run `dotnet Portfolio.dll --set-admin bilaladmin`. It asks for a new password and turns the two-step sign-in off. The same is needed when the website moves to a new server without `App_Data/keys`.
+
+A code fits for about a minute, so the clock of the server must be right. The dashboard warns you when it isn't.
+
 ### The server helper
 
 The website itself can't change IIS or touch other websites on the server. A small helper does that: the same program, started every minute by a scheduled task with `dotnet Portfolio.dll --server-helper helper.json`. It checks everything again itself:
@@ -127,6 +138,8 @@ The website itself can't change IIS or touch other websites on the server. A sma
 
 - The password is stored as a salted PBKDF2-SHA256 hash (600,000 iterations) in `App_Data/admin.json` on the server, never in Git. A new password signs out every other browser.
 - Sign-in works only over HTTPS or from the server itself, with ten attempts per address in 15 minutes.
+- With the two-step sign-in (RFC 6238), the password alone opens nothing. Every code works once. After thirty wrong codes in a day, from all addresses together, only a backup code works until the next day. The dashboard warns the owner when somebody typed the right password and then wrong codes.
+- The key for the codes and the backup codes are encrypted in `App_Data/admin.json`, with the keys in `App_Data/keys`.
 - Shops share the address with the dashboard, so their pages may only load their own files and can't call the dashboard.
 - A client's sign-in is checked on the server for every request: their own shop, and only the parts that are theirs.
 - Uploaded photos are checked by their content and get a new name.
@@ -151,7 +164,7 @@ dotnet publish -c Release -o out
 node tests/site.mjs out
 ```
 
-The test needs Node.js 22. It works in a temporary folder with a pretend GitHub, a pretend Windows server and a pretend DNS. `tests/dashboard.mjs` tests the dashboard, `tests/editing.mjs` everything about editing, clients and domains, and `tests/real.mjs` the real websites, their backups and the check that runs all day. `site.mjs` runs them all at the same time.
+The test needs Node.js 22. It works in a temporary folder with a pretend GitHub, a pretend Windows server and a pretend DNS. `tests/dashboard.mjs` tests the dashboard, `tests/sign-in.mjs` the two-step sign-in, `tests/editing.mjs` everything about editing, clients and domains, and `tests/real.mjs` the real websites, their backups and the check that runs all day. `site.mjs` runs them all at the same time.
 
 ## Put it online
 

@@ -81,9 +81,10 @@ export async function onStage(port, { repos, sites, hosts, settings }, test) {
   }
 
   // One request, exactly as it is written: any path, any Host, redirects are not followed. Answers a normal Response.
-  const send = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((ok, fail) => {
+  // "from" is the address of the visitor, for example 127.0.0.5.
+  const send = (path, { method = 'GET', headers = {}, body, from } = {}) => new Promise((ok, fail) => {
     const data = body === undefined ? undefined : typeof body === 'object' && !Buffer.isBuffer(body) ? String(body) : body;
-    const q = request({ host: '127.0.0.1', port, path, method, headers: { ...headers, ...data === undefined ? {} : { 'Content-Length': Buffer.byteLength(data) } } }, r => {
+    const q = request({ host: '127.0.0.1', port, path, method, localAddress: from, headers: { ...headers, ...data === undefined ? {} : { 'Content-Length': Buffer.byteLength(data) } } }, r => {
       const parts = [], all = new Headers();
       for (let i = 0; i < r.rawHeaders.length; i += 2) all.append(r.rawHeaders[i], r.rawHeaders[i + 1]);
       r.on('error', fail).on('data', b => parts.push(b)).on('end', () => ok(new Response([204, 304].includes(r.statusCode) ? null : Buffer.concat(parts), { status: r.statusCode, headers: all })));
@@ -96,9 +97,9 @@ export async function onStage(port, { repos, sites, hosts, settings }, test) {
   // A small browser: keeps cookies, stays on one host.
   class Browser {
     jar = new Map();
-    constructor(host) { this.host = host; }
+    constructor(host, from) { Object.assign(this, { host, from }); }
     async go(path, init = {}) {
-      const r = await send(path, { ...init, headers: { 'User-Agent': phone, ...this.host ? { Host: this.host } : {}, ...init.headers, Cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
+      const r = await send(path, { from: this.from, ...init, headers: { 'User-Agent': phone, ...this.host ? { Host: this.host } : {}, ...init.headers, Cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
       for (const c of r.headers.getSetCookie()) {
         const [pair] = c.split(';'), i = pair.indexOf('='), value = pair.slice(i + 1);
         if (value) this.jar.set(pair.slice(0, i), value); else this.jar.delete(pair.slice(0, i));
@@ -106,13 +107,15 @@ export async function onStage(port, { repos, sites, hosts, settings }, test) {
       return r;
     }
     async renew() { return Object.assign(this, await this.get('/session')); }
-    async login(username, password, next = '') {
-      const csrf = (await (await this.go('/admin/login')).text()).match(/name="csrf" value="([^"]+)"/)?.[1];
+    async fill(page, fields) {
+      const csrf = (await (await this.go(page)).text()).match(/name="csrf" value="([^"]+)"/)?.[1];
       assert.ok(csrf, 'the sign-in form has a token');
-      const r = await this.go('/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ csrf, username, password, next }) });
-      if (r.status === 303) await this.renew();
+      const r = await this.go(page, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ csrf, ...fields }) });
+      if (r.status === 303 && this.jar.has('bb_admin')) await this.renew();
       return r;
     }
+    login(username, password, next = '') { return this.fill('/admin/login', { username, password, next }); }
+    code(code, more) { return this.fill('/admin/login/code', { code, ...more }); }
     async post(path, body, headers = {}) {
       const r = await this.go('/admin/api' + path, { method: 'POST', body: Buffer.isBuffer(body) ? body : JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': this.csrf, ...headers } });
       return { status: r.status, ...await r.json().catch(() => ({})) };
