@@ -75,12 +75,16 @@ builder.Services.AddSingleton(sp => new Orders(dataDir, sp.GetRequiredService<IL
 builder.Services.AddSingleton(new ServerLink(Folder("Server:Path", "..", "server")));
 builder.Services.AddSingleton<OldSites>();
 builder.Services.AddSingleton<OwnDomains>();
+builder.Services.AddSingleton(sp => new Backups(Folder("Backups:Path", "..", "backups"), sp.GetRequiredService<ShopCatalog>(), sp.GetRequiredService<Orders>(), sp.GetRequiredService<ILogger<Backups>>()));
+builder.Services.AddSingleton<Health>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Health>());
 
 var app = builder.Build();
 var log = app.Logger;
 var shops = app.Services.GetRequiredService<ShopCatalog>();
 var site = app.Services.GetRequiredService<ShopSite>();
 var domains = app.Services.GetRequiredService<OwnDomains>();
+var health = app.Services.GetRequiredService<Health>();
 var wrongPasswords = new Attempts(10, TimeSpan.FromMinutes(15));
 admins.OnError = e => log.LogError(e, "Cannot read the dashboard account {Path}", admins.FilePath);
 if (admins.Load() is null) log.LogWarning("No usable dashboard account in {Path} ({Problem})", admins.FilePath, admins.Problem);
@@ -107,6 +111,9 @@ app.Use(async (ctx, next) =>
     });
     await next();
 });
+
+// For an alarm service outside: 200 when everything works, 503 when the owner has to look. The same on every domain.
+app.Use((ctx, next) => ctx.Request.Path == "/health" ? health.Answer(ctx) : next());
 
 // Let's Encrypt HTTP validation files written by simple-acme (IIS normally serves them before the app).
 app.Use(async (ctx, next) =>
@@ -160,10 +167,11 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapMethods("/", ["GET", "HEAD"], () => Results.Redirect("/admin"));
+string[] look = ["GET", "HEAD"];    // alarm services often only ask for the HEAD of a page
+app.MapMethods("/", look, () => Results.Redirect("/admin"));
 
 // ---- Sign-in ----
-app.MapGet("/admin/login", async (HttpContext ctx, SignInPage page) =>
+app.MapMethods("/admin/login", look, async (HttpContext ctx, SignInPage page) =>
 {
     if (ctx.User.Identity?.IsAuthenticated == true) { ctx.Response.Redirect(SignInPage.SafeNext(ctx.Request.Query["next"]) ?? "/admin"); return; }
     await page.Show(ctx);
@@ -222,7 +230,7 @@ app.MapPost("/admin/logout", async (HttpContext ctx, IAntiforgery antiforgery) =
 
 // ---- Dashboard ----
 // The owner sees all shops. A client only sees the editor of their own website.
-app.MapGet("/admin", (HttpContext ctx) => Page(Access.IsOwner(ctx.User) ? "admin" : "edit")).RequireAuthorization();
+app.MapMethods("/admin", look, (HttpContext ctx) => Page(Access.IsOwner(ctx.User) ? "admin" : "edit")).RequireAuthorization();
 app.MapGet("/admin/edit/{slug}", (HttpContext ctx, string slug) => Access.MayEdit(ctx.User, slug) ? Page("edit") : Results.Redirect("/admin")).RequireAuthorization();
 
 var signedIn = app.MapGroup("/admin/api").RequireAuthorization();
@@ -241,9 +249,10 @@ signedIn.AddEndpointFilter(async (c, next) =>
     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
     {
         log.LogError(e, "Cannot save a change from the dashboard");
-        return e is DirectoryNotFoundException or FileNotFoundException
-            ? Api.Problem("The files of this website are gone from the server. Choose More and Update from GitHub to bring them back.", 500)
-            : Api.Problem("The site can't write its files. Run the install script again to fix the permissions.", 500);
+        return Api.Problem(!Access.IsOwner(ctx.User) ? "Something is wrong on the server. Please tell the person who made your website."
+            : e is DirectoryNotFoundException or FileNotFoundException ? "The files of this website are gone from the server. Bring back its backup. For a demo, choose More and then Update from GitHub."
+            : e is IOException && Files.Free(dataDir) < 300_000_000 ? Files.Full
+            : "The site can't write its files. Run the install script again to fix the permissions.", 500);
     }
 });
 

@@ -1,4 +1,4 @@
-// What both tests need. Everything happens in one temporary folder: a copy of the published site, a pretend GitHub
+// What all tests need. Everything happens in one temporary folder: a copy of the published site, a pretend GitHub
 // that serves zip files, a pretend DNS and a pretend Windows server.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,7 +9,7 @@ import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import { fakeDns, fakeServer } from './fake-server.mjs';
+import { fakeDns, fakeServer, fakeWeb } from './fake-server.mjs';
 
 export const phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Instagram 350.0';
 
@@ -43,8 +43,8 @@ export function png(w, h) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.alloc((w * 3 + 1) * h))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-// test(stage) gets everything it needs. The ports are port (site), port + 1 (GitHub) and port + 2 (DNS).
-export async function onStage(port, { repos, sites }, test) {
+// test(stage) gets everything it needs. The ports are port (site), port + 1 (GitHub), port + 2 (DNS) and port + 3 (https).
+export async function onStage(port, { repos, sites, hosts, settings }, test) {
   const source = resolve(process.argv[2] || 'out'), temp = await mkdtemp(join(tmpdir(), 'webbloom-test-')), folder = join(temp, 'site'), base = `http://127.0.0.1:${port}`;
   const downloads = [], github = createServer((q, r) => {
     const name = q.url.split('/')[2], files = repos[name], tag = files && `"${commit(files)}"`;
@@ -54,12 +54,12 @@ export async function onStage(port, { repos, sites }, test) {
     r.end(files && zip(files));
   }).listen(port + 1, '127.0.0.1');
   const points = {}, dns = await fakeDns(points, port + 2);
-  const old = fakeServer(join(temp, 'vps'), sites);
+  const old = fakeServer(join(temp, 'vps'), sites), web = hosts && await fakeWeb(hosts, port + 3, port, join(temp, 'tls'));
 
-  const env = { ...process.env, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_NOLOGO: '1', Shops__Download: `http://127.0.0.1:${port + 1}/{owner}/{repo}/zip/HEAD`, Server__Path: old.exchange, WEBBLOOM_DNS: `http://127.0.0.1:${port + 2}/resolve?name={host}` };
+  const env = { ...process.env, ASPNETCORE_ENVIRONMENT: 'Production', DOTNET_NOLOGO: '1', Shops__Download: `http://127.0.0.1:${port + 1}/{owner}/{repo}/zip/HEAD`, Server__Path: old.exchange, WEBBLOOM_DNS: `http://127.0.0.1:${port + 2}/resolve?name={host}`, ...hosts ? { Health__Target: `127.0.0.1:${port + 3}` } : {}, ...settings };
   const children = [];
-  function run(args, input) {
-    const child = spawn('dotnet', ['Portfolio.dll', ...args], { cwd: folder, windowsHide: true, env });
+  function run(args, input, more) {
+    const child = spawn('dotnet', ['Portfolio.dll', ...args], { cwd: folder, windowsHide: true, env: { ...env, ...more } });
     children.push(child);
     child.log = '';
     child.stdout.on('data', b => child.log += b);
@@ -67,8 +67,8 @@ export async function onStage(port, { repos, sites }, test) {
     if (input !== undefined) child.stdin.end(input + '\n');
     return child;
   }
-  async function start() {
-    const child = run(['--urls', base]);
+  async function start(more) {
+    const child = run(['--urls', base], undefined, more);
     for (let i = 0; i < 200 && child.exitCode == null; i++) {
       try { await fetch(base + '/robots.txt'); return child; } catch { await new Promise(r => setTimeout(r, 50)); }
     }
@@ -136,8 +136,7 @@ export async function onStage(port, { repos, sites }, test) {
     await test({ base, temp, folder, points, old, downloads, run, start, stop, helper, send, open, Browser });
   } finally {
     clearTimeout(late);
-    github.close();
-    dns.close();
+    for (const server of [github, dns, web]) { server?.close(); server?.closeAllConnections(); }
     for (const child of children) if (child.exitCode === null && child.signalCode === null) await stop(child);
     await rm(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 300 });
   }

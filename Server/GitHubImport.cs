@@ -105,15 +105,9 @@ sealed class GitHubImport(ShopCatalog catalog, IConfiguration config, ILogger<Gi
             InvalidDataException => e.Message,
             HttpRequestException or TaskCanceledException => "GitHub didn't answer. Try again in a minute.",
             UnauthorizedAccessException => "The site can't write to its shops folder. Run the install script again to fix the permissions.",
-            IOException when Free() < 50_000_000 => "The server disk is full.",
+            IOException when Files.Free(catalog.Root) < 50_000_000 => Files.Full,
             _ => "Something went wrong: " + e.Message,
         };
-    }
-
-    long Free()
-    {
-        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(catalog.Root))!).AvailableFreeSpace; }
-        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return long.MaxValue; }
     }
 
     // Downloads one repository and puts its shops online. With onlyNew it answers false when there is no such

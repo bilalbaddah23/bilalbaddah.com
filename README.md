@@ -7,6 +7,7 @@ WebBloom's websites for small shops, and the private dashboard behind them. ASP.
 | `/shop-name/` | A shop. Everyone with the link can open it. Search engines are asked not to list a demo |
 | `/admin` | The dashboard for the owner. A client who signs in here only sees their own shop |
 | `/admin/edit/shop-name` | Edit a shop, with a live preview |
+| `/health` | For an alarm service: `OK`, or an error when something needs the owner |
 | `/` | Goes to the dashboard |
 | `client-domain.com` | A client's website on their own domain |
 
@@ -23,7 +24,7 @@ A shop is one of these:
 - A folder with ready-made pages and their own `index.html`. They are shown as they are, so their links must be relative. **Edit → Make it editable** moves the products, photos and contacts into the WebBloom design. The old pages are kept.
 - One of the first shops, which were programs with `src/Content/catalog.json`. They become an editable shop when they are added.
 
-A repository with one shop at its top gives the shop its own name. A shop can also be started without GitHub, with **New website by hand**.
+A repository with one shop at its top gives the shop its own name. A shop can also be started without GitHub, with **New demo by hand** or **New real website**.
 
 ### shop.json
 
@@ -63,11 +64,12 @@ Only `name` and `products` are needed. Anything else can be left out.
 
 ## Dashboard
 
-- **Shops**: add, edit and update shops, set a status, write notes, send the first message, delete.
+- **Demos**: add, edit and update shops, set a status, write notes, send a message, delete.
+- **Real websites**: the clients. Each one shows its orders, own domain, sign-in, last backup, visits and the day of the next payment.
 - **Old websites**: the older websites on the same server. Tick them and press Delete.
-- **Settings**: the message for new shops, the password, and the date of the security certificate.
+- **Settings**: the alarm on your phone, the texts of the messages, the password, and the dates of the security certificates.
 
-Opening WhatsApp or Instagram for a new shop changes its status to “Message sent”. **I didn't send it** puts that right.
+Opening WhatsApp or Instagram for a new shop changes its status to “Message sent”. **I didn't send it** puts that right. A shop that didn't answer after three days appears under **Write again**, with a second text that is ready to send. Nothing is sent by itself.
 
 Each shop shows how often it was opened since the message was sent. One person counts once per half hour. Robots, link previews and the signed-in owner don't count. No visitor addresses are stored.
 
@@ -79,15 +81,30 @@ Works on a computer and on a phone. Nothing is public before you press **Save**,
 - **Shop**: name and texts, contacts, address and hours, delivery, payment, and a line at the top of the website.
 - **Design**: look, colours, logo and cover photo.
 - **Orders**: a copy of every order that customers send by WhatsApp or Instagram. Orders are removed after a year.
-- **Website**: link and visits, demo or real, own domain, the client's sign-in, pause, earlier versions, and a copy of everything.
+- **Website**: link and visits, own domain, the client's sign-in, backups, pause, earlier versions, and a copy of everything. A demo has **Make it a real website** here.
 
 Photos are made smaller in the browser before they are sent. The last 15 versions of a shop are kept, and one of each day before that for 30 days.
 
 ### When a shop buys its website
 
-1. **Website → Real website**. Nothing says demo any more and Google may list it. Demo prices have to be confirmed or removed first. A real website can't be deleted or replaced from GitHub by mistake.
+1. **Real websites → New real website**, then choose the demo, or start with an empty website. It moves to that page, nothing on it says demo any more, and Google may list it. Demo prices have to be confirmed or removed first. A real website is never replaced from GitHub.
 2. **Sign-in for the client** makes a username and password. The client can change products, texts, design and orders of this shop and nothing else. **See what the client sees** shows their page without signing in as them.
 3. **Own domain**: at the company where the domain was bought, point it to the server as the dashboard shows. Then press Connect. The server helper adds the host names to IIS and gets a free certificate. The old address sends visitors to the new one.
+
+### Backups
+
+Every real website is copied once a day to the folder `backups` on the server: products, texts, photos, orders and settings. Demos have no backup.
+
+- A copy stays for 30 days. A photo that didn't change is kept only once.
+- **Website → Backups → Bring back** puts an earlier copy online. New orders stay, and so does the version of now.
+- A deleted real website stays under **Deleted** for 90 days and can be brought back with its orders, sign-in and domain.
+- These copies are on the same server. **Download all** makes one file to keep somewhere else.
+
+### The check that runs all day
+
+The website looks at itself every minute: free space on the disk (at least 2 GB), the files and the backup of every real website, and the server helper. Every five minutes it also opens its own address and the domains of the clients like a visitor does, and looks at their certificates. What is wrong is shown in red at the top of the dashboard.
+
+`/health` answers `200 OK`, or `503` when something is wrong. It gives no details to strangers. A free alarm service such as UptimeRobot can ask this address every five minutes and ring your phone. It also notices when the whole server is down.
 
 ### The server helper
 
@@ -109,7 +126,7 @@ The website itself can't change IIS or touch other websites on the server. A sma
 ## Security
 
 - The password is stored as a salted PBKDF2-SHA256 hash (600,000 iterations) in `App_Data/admin.json` on the server, never in Git. A new password signs out every other browser.
-- Sign-in works only over HTTPS or from the server itself, with five attempts per address in 15 minutes.
+- Sign-in works only over HTTPS or from the server itself, with ten attempts per address in 15 minutes.
 - Shops share the address with the dashboard, so their pages may only load their own files and can't call the dashboard.
 - A client's sign-in is checked on the server for every request: their own shop, and only the parts that are theirs.
 - Uploaded photos are checked by their content and get a new name.
@@ -134,17 +151,17 @@ dotnet publish -c Release -o out
 node tests/site.mjs out
 ```
 
-The test needs Node.js 22. It works in a temporary folder with a pretend GitHub, a pretend Windows server and a pretend DNS. `tests/dashboard.mjs` tests the dashboard and `tests/editing.mjs` everything about editing, clients and domains; `site.mjs` runs both at the same time.
+The test needs Node.js 22. It works in a temporary folder with a pretend GitHub, a pretend Windows server and a pretend DNS. `tests/dashboard.mjs` tests the dashboard, `tests/editing.mjs` everything about editing, clients and domains, and `tests/real.mjs` the real websites, their backups and the check that runs all day. `site.mjs` runs them all at the same time.
 
 ## Put it online
 
-Every push to `main` runs `.github/workflows/release.yml`, which builds and tests the site and puts the ready-to-run files on the `release` branch. The install script on the server downloads that branch. It is kept outside this repository. It replaces the program and keeps `App_Data` (account, shop list, visits, orders) and the shops.
+Every push to `main` runs `.github/workflows/release.yml`, which builds and tests the site and puts the ready-to-run files on the `release` branch. The install script on the server downloads that branch. It is kept outside this repository. It replaces the program and keeps `App_Data` (account, shop list, visits, orders), the shops and the backups.
 
 ## Files
 
 | Path | What is in it |
 | --- | --- |
 | `Program.cs` | Start, addresses and security headers |
-| `Server/` | Shops, GitHub import, editing, orders, visits, sign-in, own domains and the server helper |
+| `Server/` | Shops, GitHub import, editing, orders, visits, sign-in, backups, the check that runs all day, own domains and the server helper |
 | `Shop/` | The shop design |
 | `Content/`, `wwwroot/admin/` | Sign-in page, dashboard and editor |

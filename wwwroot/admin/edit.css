@@ -37,7 +37,7 @@
 /* Fields */
 .field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;align-content:start}
 .field label,.label{font-weight:580;font-size:.94rem}
-.field small,.tick-row small,.look small,.mode small{display:block;color:var(--muted);font-size:.86rem;font-weight:450;line-height:1.45}
+.field small,.tick-row small,.look small{display:block;color:var(--muted);font-size:.86rem;font-weight:450;line-height:1.45}
 .field small.bad{color:var(--red);font-weight:580}
 .field input,.field textarea{margin:0}
 [aria-invalid=true]{border-color:var(--red);outline:1px solid var(--red)}
@@ -135,8 +135,8 @@ details.card{display:block}
 
 /* Design */
 .looks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.look,.mode{position:relative;display:grid;align-content:start;gap:9px;padding:9px;border:1px solid var(--line);border-radius:12px;font-size:.96rem;font-weight:600;cursor:pointer}
-.look:has(:checked),.mode:has(:checked){border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.look{position:relative;display:grid;align-content:start;gap:9px;padding:9px;border:1px solid var(--line);border-radius:12px;font-size:.96rem;font-weight:600;cursor:pointer}
+.look:has(:checked){border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
 .look:has(:focus-visible){outline:2px solid var(--blue);outline-offset:3px}
 .look input{position:absolute;opacity:0;inset:0;width:100%;height:100%;min-height:0;margin:0;cursor:pointer}
 .look b{display:grid;place-items:center;height:92px;border-radius:7px;font-size:2.7rem;line-height:1;box-shadow:inset 0 0 0 1px #12141b14}
@@ -165,10 +165,6 @@ details .orders{margin-top:12px}
 .address{font-size:1.06rem;font-weight:600;overflow-wrap:anywhere}
 .address a{color:var(--blue)}
 .dots{padding-left:20px;list-style:disc}
-.modes{display:grid;gap:10px}
-.mode{grid-template-columns:auto minmax(0,1fr);gap:13px;padding:14px 16px}
-.mode input{width:20px;height:20px;min-height:0;margin:2px 0 0;accent-color:var(--blue)}
-.mode b{font-weight:620}
 .row.one{flex-wrap:nowrap;margin-top:8px}
 .row.one input{margin:0}
 table{width:100%;border-collapse:collapse;font-size:.94rem}
@@ -180,6 +176,7 @@ td:nth-child(3){font-family:Consolas,monospace;user-select:all}
 pre{margin:0;padding:14px 16px;border-radius:10px;background:var(--bg);font:450 .92rem/1.55 Inter,Arial,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere}
 .versions li{display:flex;justify-content:space-between;align-items:center;min-height:42px;border-top:1px solid var(--line)}
 .versions{max-height:340px;overflow:auto}
+#part .card{scroll-margin-top:16px}
 #own-password{gap:14px;display:grid}
 
 /* Messages must not cover the switches of the preview, or the buttons at the bottom of a phone. */
@@ -205,6 +202,7 @@ pre{margin:0;padding:14px 16px;border-radius:10px;background:var(--bg);font:450 
   .preview-bar{display:none}
   .stage{margin:0}.device{border-radius:0;box-shadow:none}
   .prices>p{top:104px}
+  #part .card{scroll-margin-top:118px}
 }
 @media(max-width:480px){
   .state{display:none}

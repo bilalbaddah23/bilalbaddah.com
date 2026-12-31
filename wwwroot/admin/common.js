@@ -13,6 +13,10 @@ export function when(time) {
   const d = new Date(time), now = new Date(), days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
   return days <= 0 ? `today ${clock.format(d)}` : days === 1 ? `yesterday ${clock.format(d)}` : days < 7 ? `${days} days ago` : date(d, d.getFullYear() !== now.getFullYear());
 }
+export const money = (n, currency) => {
+  const text = n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  return { USD: '$' + text, EUR: '€' + text, LBP: text + ' L.L.' }[currency] ?? `${text} ${currency}`;
+};
 export const photo = (base, src, version) => `${base}${src.split('/').map(encodeURIComponent).join('/')}?v=${version}`;
 
 // ---- The server ----

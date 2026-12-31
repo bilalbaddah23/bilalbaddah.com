@@ -1,7 +1,10 @@
 // A pretend Windows server for testing the server helper: an IIS configuration, website folders, certificate
 // renewals, and small stand-ins for appcmd, netsh and wacs (simple-acme) that change the pretend configuration and
-// write down every call. fakeDns() answers which address a domain points to.
-import { createServer } from 'node:http';
+// write down every call. fakeDns() answers which address a domain points to, and fakeWeb() answers https for every name.
+import { execFileSync } from 'node:child_process';
+import { createServer, request } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { createSecureContext } from 'node:tls';
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -40,6 +43,25 @@ export const fakeDns = (points, port) => new Promise(done => {
   const server = createServer((q, r) => {
     const all = points[new URL(q.url, 'http://x').searchParams.get('name')];
     r.end(JSON.stringify({ Status: all ? 0 : 3, Answer: all?.map(data => ({ type: 1, data })) }));
+  }).listen(port, '127.0.0.1', () => done(server));
+});
+
+// What visitors reach from outside: https with a certificate for each name, in front of the site.
+// hosts: { 'rose.example': { days, name, away } }, may change while it runs. "days" is how long the certificate still
+// lasts, "name" makes it the certificate of another website, and with "away" another website answers.
+export const fakeWeb = (hosts, port, site, folder) => new Promise(done => {
+  mkdirSync(folder, { recursive: true });
+  const known = new Map(), certificate = (name, days) => {
+    const id = `${name}-${days}`, key = join(folder, id + '.key'), cert = join(folder, id + '.crt');
+    if (!known.has(id)) {
+      execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', cert, '-days', String(days), '-subj', `/CN=${name}`, '-addext', `subjectAltName=DNS:${name}`], { stdio: 'ignore' });
+      known.set(id, createSecureContext({ key: readFileSync(key), cert: readFileSync(cert) }));
+    }
+    return known.get(id);
+  };
+  const server = createSecureServer({ SNICallback: (name, answer) => hosts[name] ? answer(null, certificate(hosts[name].name ?? name, hosts[name].days)) : answer(Error('unknown')) }, (q, r) => {
+    if (hosts[q.headers.host]?.away) { r.end('This domain is for sale'); return; }
+    q.pipe(request({ host: '127.0.0.1', port: site, path: q.url, method: q.method, headers: q.headers }, a => { r.writeHead(a.statusCode, a.headers); a.pipe(r); }).on('error', () => r.destroy()));
   }).listen(port, '127.0.0.1', () => done(server));
 });
 

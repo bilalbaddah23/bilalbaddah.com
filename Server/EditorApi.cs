@@ -35,13 +35,13 @@ static class EditorApi
         site.MapGet("", (HttpContext ctx, string slug) =>
         {
             var shop = shops.Find(slug)!;
-            var live = shops.Live(slug);
+            if (shops.Broken(slug) || shops.Live(slug) is not { } live) throw new FileNotFoundException();
             // On the client's own domain the website is at the top, otherwise in a folder.
             var root = shops.ByHost(ctx.Request.Host.Host) is null ? $"/{slug}/" : "/";
-            var file = shop.Editable && live is not null ? ShopReader.Read(live.Root) : null;
+            var file = shop.Editable ? ShopReader.Read(live.Root) : null;
             return Results.Json(new
             {
-                slug, shop.Info.Name, shop.Info.Kind, broken = live is null, shop.Rev, @base = root, version = live?.Version,
+                slug, shop.Info.Name, shop.Info.Kind, shop.Rev, @base = root, live.Version,
                 shop = file?.Data, vars = file?.Variables, styles = looks.ToDictionary(l => l, l => pages.Style(root, l)),
                 shop.Real, shop.Paused, shop.Edited, link = shop.Domain is { } domain && domains.Ready(domain) ? $"https://{domain}" : $"{ctx.Request.Scheme}://{ctx.Request.Host}{root.TrimEnd('/')}",
                 visits = visits.Recent(slug), orders = orders.Count(slug).Open,

@@ -75,17 +75,15 @@ sealed class Visits : IDisposable
     // Older Windows servers only know the second name.
     static readonly TimeZoneInfo beirut = TimeZoneInfo.TryFindSystemTimeZoneById("Asia/Beirut", out var zone) ||
         TimeZoneInfo.TryFindSystemTimeZoneById("Middle East Standard Time", out zone) ? zone : TimeZoneInfo.Utc;
-    static string Day(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, beirut).ToString("yyyy-MM-dd");
+    public static string Day(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, beirut).ToString("yyyy-MM-dd");
 
-    public object Recent(string slug)
+    int Since(string slug, int days)
     {
-        lock (gate)
-        {
-            var t = tallies.GetValueOrDefault(slug) ?? new();
-            int Since(int days) { var first = Day(DateTimeOffset.UtcNow.AddDays(1 - days)); return t.Days.Where(d => string.CompareOrdinal(d.Key, first) >= 0).Sum(d => d.Value); }
-            return new { today = Since(1), week = Since(7), month = Since(30), t.Total };
-        }
+        var first = Day(DateTimeOffset.UtcNow.AddDays(1 - days));
+        lock (gate) return tallies.TryGetValue(slug, out var t) ? t.Days.Where(d => string.CompareOrdinal(d.Key, first) >= 0).Sum(d => d.Value) : 0;
     }
+    public int Week(string slug) => Since(slug, 7);
+    public object Recent(string slug) => new { today = Since(slug, 1), week = Week(slug), month = Since(slug, 30), total = For(slug).Total };
 
     public void Forget(IEnumerable<string> slugs)
     {

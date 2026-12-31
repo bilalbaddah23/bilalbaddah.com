@@ -65,7 +65,7 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
 
   // ---- Editing: visitors see it at once, and what ChatGPT found out stays private and is not lost ----
   const site = await edit('rose');
-  assert.deepEqual([site.kind, site.real, site.paused, site.broken, site.base, site.owner.repo, site.owner.idea, site.owner.other], ['data', false, false, false, '/rose/', 'webbloom-shops-01', 'rosethorn.com', false]);
+  assert.deepEqual([site.kind, site.real, site.paused, site.base, site.owner.repo, site.owner.idea, site.owner.other], ['data', false, false, '/rose/', 'webbloom-shops-01', 'rosethorn.com', false]);
   assert.deepEqual(site.shop.products.map(p => [p.id, p.price, p.price_is_demo ?? false, p.photos[0].w]), [['red-dress', 45, false, 900], ['blue-dress', 30, true, 900]]);
   assert.deepEqual(Object.keys(site.styles), ['bold', 'soft', 'clean']);
   assert.doesNotMatch(JSON.stringify(site), /SECRET LINE/);
@@ -267,8 +267,8 @@ await onStage(5300, { repos, sites }, async ({ temp, folder, points, old, run, s
   assert.equal((await client.get('/site/rose/orders')).length, received);
 
   // ... and nothing else
-  for (const path of ['/shops', '/import', '/old', '/certificate', '/manage/rose/domain', '/manage/rose/copy', '/site/lily', '/site/lily/versions', '/site/lily/orders', '/site/lily/colours']) assert.equal(await status(path, client), 403, path);
-  for (const path of ['/shops/rose', '/delete', '/message', '/new', '/import', '/old/delete', '/manage/rose', '/manage/rose/login', '/manage/rose/domain', '/manage/rose/swap', '/manage/rose/editable', '/manage/lily', '/site/lily/save', '/site/lily/photo', '/site/lily/orders'])
+  for (const path of ['/shops', '/import', '/old', '/server', '/copy', '/manage/rose/domain', '/manage/rose/copy', '/manage/rose/backups', '/site/lily', '/site/lily/versions', '/site/lily/orders', '/site/lily/colours']) assert.equal(await status(path, client), 403, path);
+  for (const path of ['/shops/rose', '/delete', '/message', '/new', '/import', '/old/delete', '/manage/rose', '/manage/rose/login', '/manage/rose/domain', '/manage/rose/swap', '/manage/rose/editable', '/manage/rose/delete', '/manage/rose/backups', '/manage/rose/backups/20270101000000', '/deleted/rose.20270101000000', '/deleted/rose.20270101000000/forget', '/manage/lily', '/site/lily/save', '/site/lily/photo', '/site/lily/orders'])
     assert.equal((await client.post(path, { slugs: ['lily'], paused: true, name: 'x', slug: 'xx' })).status, 403, path);
   assert.doesNotMatch(await (await client.go('/lily/?edit')).text(), /edit\.js/);
   assert.equal((await listed('lily')).paused, false);

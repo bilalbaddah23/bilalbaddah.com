@@ -28,6 +28,14 @@ static class Files
         }
     }
 
+    // How much room the disk of this folder still has.
+    public const string Full = "The server disk is full. Delete old websites, then empty the Recycle Bin on the server.";
+    public static long Free(string path)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))!).AvailableFreeSpace; }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return long.MaxValue; }
+    }
+
     public static bool TryDeleteFolder(string path)
     {
         try { if (Directory.Exists(path)) Directory.Delete(path, true); return true; }

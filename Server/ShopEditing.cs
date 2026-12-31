@@ -56,8 +56,7 @@ sealed partial class ShopCatalog
             if (rev is not null && rev != shop.Rev) return new("Someone else saved this website while you were working.", Conflict: true);
             if (data.ValueKind != JsonValueKind.Object) return new("Nothing was sent. Try again.");
             var root = RootOf(shop);
-            var file = Path.Combine(root, "shop.json");
-            var before = File.ReadAllText(file);
+            var before = File.ReadAllText(Path.Combine(root, "shop.json"));
             // What ChatGPT found out about the shop isn't part of the editor, so it is taken from the file.
             var next = JsonObject.Create(data)!;
             next.Remove("research");
@@ -67,15 +66,20 @@ sealed partial class ShopCatalog
             var read = ShopReader.Read(sent, root);
             if (Check(sent, read.Data) is { } wrong) return wrong;
             if (shop.Real && DemoPrices(read.Data) is { } problem) return new(problem);
-
-            Files.Write(Path.Combine(History(root), $"{shop.Changed.UtcDateTime:yyyyMMddHHmmssfff}.json"), before);
-            Files.Write(file, ShopJson.Text(read.Data, read.Research));
-            (shop.Info, shop.Edited, shop.Rev) = (read.Info, DateTimeOffset.UtcNow, shop.Rev + 1);
-            live[slug] = Open(shop, root, read);
-            Save();
-            Tidy(root);
+            Write(shop, root, before, read);
             return null;
         }
+    }
+
+    // Keeps the version from before and puts the new one online.
+    void Write(Shop shop, string root, string before, ShopFile next)
+    {
+        Files.Write(Path.Combine(History(root), $"{shop.Changed.UtcDateTime:yyyyMMddHHmmssfff}.json"), before);
+        Files.Write(Path.Combine(root, "shop.json"), ShopJson.Text(next.Data, next.Research));
+        (shop.Info, shop.Edited, shop.Rev) = (next.Info, DateTimeOffset.UtcNow, shop.Rev + 1);
+        live[shop.Slug] = Open(shop, root, next);
+        Save();
+        Tidy(root);
     }
 
     // The reader leaves out what it doesn't understand. In the editor nobody would notice that a number is gone, so
@@ -187,8 +191,9 @@ sealed partial class ShopCatalog
         return (null, "This photo can't be read. Try another one.");
     }
 
-    // ---- Demo or real, paused, own domain, sign-in ----
-    public string? SetReal(string slug, bool real)
+    // ---- Demo or real, own domain, sign-in ----
+    // "prices" says what happens to demo prices: "right" makes them real prices, "remove" takes them away.
+    public string? SetReal(string slug, bool real, string? prices = null)
     {
         lock (gate)
         {
@@ -196,7 +201,20 @@ sealed partial class ShopCatalog
             if (real)
             {
                 if (!shop.Editable) return NotHere;
-                if (DemoPrices(ShopReader.Read(RootOf(shop)).Data) is { } problem) return problem;
+                var root = RootOf(shop);
+                var file = ShopReader.Read(root);
+                if (DemoPrices(file.Data) is { } problem)
+                {
+                    if (prices is not ("right" or "remove")) return problem;
+                    var keep = prices == "right";
+                    var data = file.Data with
+                    {
+                        Products = [.. file.Data.Products.Select(p => p.PriceIsDemo is not true ? p
+                            : p with { PriceIsDemo = null, Price = keep ? p.Price : null, OldPrice = keep ? p.OldPrice : null })],
+                    };
+                    using var json = JsonDocument.Parse(ShopJson.Text(data, file.Research));
+                    Write(shop, root, File.ReadAllText(Path.Combine(root, "shop.json")), ShopReader.Read(json.RootElement, root));
+                }
                 shop.Status = "paid";
             }
             else if (shop.Domain is not null) return "Remove the own domain first.";
@@ -204,6 +222,33 @@ sealed partial class ShopCatalog
             Save();
             return null;
         }
+    }
+
+    // A website from a backup, in a new folder. When the website still exists, its settings stay as they are, and the
+    // version of now stays as the other version.
+    public void BringBack(Shop before, string folder, ShopInfo info)
+    {
+        string? gone = null;
+        lock (gate)
+        {
+            var shop = Find(before.Slug) ?? before;
+            if (shop == before)
+            {
+                shop.Other = null;
+                if (shop.Domain is { } domain && book.Shops.Exists(s => domain.Equals(s.Domain, StringComparison.OrdinalIgnoreCase))) shop.Domain = null;
+                if (shop.Login is { } login && ByLogin(login.Username) is not null) shop.Login = null;
+            }
+            else (gone, shop.Other) = Broken(shop.Slug) ? (shop.Folder, shop.Other) : (shop.Other, shop.Folder);
+            (shop.Folder, shop.Info, shop.Edited, shop.Rev) = (folder, info, DateTimeOffset.UtcNow, shop.Rev + 1);
+            live[shop.Slug] = Open(shop);
+            if (shop == before)
+            {
+                book.Shops.Add(shop);
+                if (book.Deleted.TryGetValue(shop.Repo, out var deleted) && deleted.Remove(shop.Slug) && deleted.Count == 0) book.Deleted.Remove(shop.Repo);
+            }
+            Save();
+        }
+        if (gone is not null) Files.TryDeleteFolder(Path.Combine(Root, gone));
     }
 
     public string? SetDomain(string slug, string? domain)

@@ -54,7 +54,7 @@ await onStage(5286, { repos, sites }, async ({ temp, folder, old, downloads, run
   assert.equal(code, 0);
 
   // Everything except the shops is private
-  for (const path of ['session', 'shops', 'import', 'old', 'certificate']) assert.equal((await open('/admin/api/' + path)).status, 401, path);
+  for (const path of ['session', 'shops', 'import', 'old', 'server', 'copy']) assert.equal((await open('/admin/api/' + path)).status, 401, path);
   for (const path of ['shops/rose', 'delete', 'message', 'import', 'old/delete', 'password'])
     assert.equal((await open('/admin/api/' + path, { 'Content-Type': 'application/json' }, { method: 'POST', body: '{}' })).status, 401, path);
   for (const path of ['/App_Data/admin.json', '/appsettings.json', '/web.config', '/Portfolio.dll', '/Content/admin.html', '/Shop/page.html', '/missing', '/rose/', '/shops/'])

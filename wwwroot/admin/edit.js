@@ -1,7 +1,7 @@
 // The editor of one website, for the owner and for the client of that website. Everything is changed here first and
 // shown in the preview at once; Save puts it online.
-import { $, h, some, when, photo, session, start, on, api, toast, attempt, ask, dialog } from './common.js';
-import { ordersTab, websiteTab, money } from './website.js';
+import { $, h, some, when, photo, session, start, on, api, toast, attempt, ask, dialog, money } from './common.js';
+import { ordersTab, websiteTab } from './website.js';
 
 const main = $('main'), frame = $('iframe'), small = matchMedia('(max-width: 999px)');
 let slug, site;                       // the website as the server knows it
@@ -18,7 +18,7 @@ const picture = f => photo(site.base, f.src, site.version);
 const nameOf = p => p.name || p.name_ar || 'No name yet';
 const temporary = () => `~${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;   // until the server gives the product its address
 
-// ---- Where you are: #products, #products/linen-blazer, #shop, … ----
+// ---- Where you are: #products, #products/linen-blazer, #shop, #website/domain, … ----
 const tabs = { products: 'Products', shop: 'Shop', design: 'Design', orders: 'Orders', website: 'Website' };
 const allowed = () => Object.keys(tabs).filter(t => t === 'website' || data);
 function route() {
@@ -245,8 +245,8 @@ function chooseHero() {
 // ---- The page ----
 const views = { products: () => opened() ? productForm(opened()) : productList(), shop: shopForm, design: designForm, orders: () => h`<div id="part"></div>`, website: () => h`<div id="part"></div>` };
 const around = {                      // what the Orders and Website parts may use
-  get site() { return site; }, get slug() { return slug; }, get data() { return data; }, get dirty() { return dirty; },
-  save, changed, get asClient() { return asClient; }, async reload() { await load(); drawTop(); }, open: use, restart: () => { leaving = true; location.reload(); },
+  get site() { return site; }, get slug() { return slug; }, get place() { return route().id; }, get dirty() { return dirty; },
+  get asClient() { return asClient; }, async reload() { await load(); drawTop(); }, open: use, restart: () => { leaving = true; location.reload(); },
 };
 async function load() {
   site = await api(`/site/${slug}`);
@@ -255,7 +255,7 @@ async function load() {
 }
 function draw() {
   const { tab, id } = route();
-  if (id && !opened()) { history.replaceState(null, '', '#products'); }
+  if (id && tab === 'products' && !opened()) history.replaceState(null, '', '#products');
   document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + tab));
   main.innerHTML = h`${asClient ? h`<p class="note">This is what the client of ${site.name} sees. <a class="link" href="/admin/edit/${slug}#website">Back to your own page</a></p>` : ''}${views[tab]()}`;
   paint();
@@ -276,6 +276,8 @@ function drawTop() {
   $('#state').textContent = site.paused ? 'Paused' : !site.owner ? '' : site.real ? 'Real website' : 'Demo';
   $('#state').className = `state ${site.paused ? 'paused' : site.real ? 'real' : ''}`;
   $('#back').hidden = !site.owner;
+  $('#back').href = site.real ? '/admin#real' : '/admin#demos';
+  $('#back span').textContent = site.real ? 'Real websites' : 'Demos';
   $('#visit').hidden = false;
   $('#visit').href = site.link;
   $('#lang').hidden = !data;
@@ -580,4 +582,4 @@ try {
   go();
   // On a phone the preview is made ready in the background, after the form is there.
   if (data) setTimeout(openPreview, small.matches ? 1200 : 0);
-} catch (e) { main.innerHTML = h`<p class="bad">${e.message}</p><p><a class="btn" href="/admin">Back</a></p>`; }
+} catch (e) { main.innerHTML = h`<p class="bad">${e.message}</p><p><a class="btn" href="/admin">${session?.shop ? 'Try again' : 'Back'}</a></p>`; }

@@ -19,9 +19,11 @@ sealed class Shop
     public DateTimeOffset Added { get; init; }
     public DateTimeOffset Updated { get; set; }
     public DateTimeOffset? Sent { get; set; }
+    public DateTimeOffset? Again { get; set; }  // the second message, for a shop that didn't answer the first one
 
     public bool Real { get; set; }              // a client's real website: no demo notes, and Google may show it
     public bool Paused { get; set; }
+    public DateOnly? Due { get; set; }          // when the client has to pay again
     public string? Domain { get; set; }         // the client's own domain, without www. Only for a real website
     public AdminAccount? Login { get; set; }    // the client's own sign-in, only for this shop
     public int Rev { get; set; }                // goes up with every change of the website
@@ -43,12 +45,13 @@ sealed partial class ShopCatalog
 {
     public static readonly string[] Statuses = ["new", "sent", "replied", "interested", "paid", "no"];
     static readonly Regex slug = new("^[a-z0-9]+(-[a-z0-9]+)*$");
-    static readonly HashSet<string> reserved = ["admin", "api", "assets", "app", "bin", "login", "logout", "shop", "shops", "static", "www", "well-known"];
+    static readonly HashSet<string> reserved = ["admin", "api", "assets", "app", "bin", "health", "login", "logout", "shop", "shops", "static", "www", "well-known"];
     public static bool GoodName(string name) => name.Length is >= 2 and <= 60 && slug.IsMatch(name) && !reserved.Contains(name);
 
     sealed class Book
     {
-        public string? Message { get; set; }
+        public string? Message { get; set; }                            // the owner's own text for the first message
+        public string? Again { get; set; }                              // ... and for shops that didn't answer
         public List<Shop> Shops { get; set; } = [];
         public Dictionary<string, List<string>> Deleted { get; set; } = [];
         public Dictionary<string, string> Fetched { get; set; } = [];    // repository -> what GitHub calls the version we have
@@ -125,10 +128,11 @@ sealed partial class ShopCatalog
         foreach (var shop in live.Values) if (shop.Shop.Domain is { } own && own.Equals(host, StringComparison.OrdinalIgnoreCase)) return shop;
         return null;
     }
-    public bool Broken(string name) => !live.ContainsKey(name);
+    // The files can also be deleted by hand while the website runs, so this looks at the disk.
+    public bool Broken(string name) => !live.TryGetValue(name, out var shop) || !File.Exists(Path.Combine(shop.Root, shop.Data is null ? "index.html" : "shop.json"));
 
-    public string? Message { get { lock (gate) return book.Message; } }
-    public void SetMessage(string? text) { lock (gate) { book.Message = text; Save(); } }
+    public (string? First, string? Again) Messages { get { lock (gate) return (book.Message, book.Again); } }
+    public void SetMessages(string? first, string? again) { lock (gate) { (book.Message, book.Again) = (first, again); Save(); } }
 
     // A copy, so the list can be sent to the browser while an import adds shops.
     public List<Shop> All() { lock (gate) return [.. book.Shops]; }
@@ -180,12 +184,13 @@ sealed partial class ShopCatalog
         return old is null;
     }
 
-    public int Delete(IReadOnlyCollection<string> names)
+    // A real website is only deleted on purpose, and after a backup (see Api.cs).
+    public int Delete(IReadOnlyCollection<string> names, bool real = false)
     {
         List<Shop> gone;
         lock (gate)
         {
-            gone = book.Shops.FindAll(s => names.Contains(s.Slug) && !s.Real);
+            gone = book.Shops.FindAll(s => names.Contains(s.Slug) && s.Real == real);
             foreach (var shop in gone)
             {
                 live.TryRemove(shop.Slug, out _);
