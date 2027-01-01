@@ -83,7 +83,7 @@ main:focus,section:focus{outline:0}
 .odd .cell:first-child{grid-column:1/-1}
 @media(min-width:700px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.odd .cell:first-child{grid-column:auto}
   .shelf{grid-template-columns:repeat(12,minmax(0,1fr))}.shelf .cell,.shelf.odd .cell:first-child{grid-column:span var(--span)}.shelf .big{grid-row:span 2}
-  .shelf .big .card{height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto}.shelf .big .shot{aspect-ratio:auto;min-height:0}
+  .shelf .big .card{height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto}.shelf .big .shot{aspect-ratio:auto;min-height:0}.shelf .big .shot img{position:absolute;inset:0}
   .shelf .big .quick{grid-row:2;inset-block-start:0}}
 @media(min-width:1200px){.plain .grid,.like .grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .card{position:relative}

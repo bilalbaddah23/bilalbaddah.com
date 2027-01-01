@@ -298,11 +298,13 @@ const contactLinks = () => [
   D.whatsapp && ['whatsapp', chat(t('hiEmpty', { name: own(D, 'name') })), 'WhatsApp'], D.instagram && ['instagram', `https://www.instagram.com/${D.instagram}/`, '@' + D.instagram],
   D.facebook && ['facebook', D.facebook, 'Facebook'], D.tiktok && ['tiktok', `https://www.tiktok.com/@${D.tiktok}`, 'TikTok'], D.phone && ['phone', `tel:${D.phone.replace(/[^\d+]/g, '')}`, D.phone],
 ].filter(Boolean).map(([key, href, text]) => h`<a class="contact" href="${href}" ${key === 'phone' ? '' : h`target="_blank" rel="noopener"`} ${at(key)}>${icon(key)}<bdi>${text}</bdi></a>`);
-// Many addresses already name the city: "El Mina, Tripoli" or "Saida Souks", but not "near Bank of Beirut".
+// Many addresses already name the city: "El Mina, Tripoli", "Saida Souks" or "in Tyre", but not "near Bank of Beirut". Only a city that is missing is added.
 const whereIs = () => {
   const all = own(D, 'address'), same = !!all && all === D.address, city = same ? D.city : own(D, 'city');   // the city in the language of the address
-  const named = [D.city, D.city_ar].some(c => c && all.toLowerCase().split(/[,،]\s*/).some(part => `${part} `.startsWith(`${c.toLowerCase()} `)));
-  return [all, named ? '' : city].filter(Boolean).join(same ? ', ' : '، ');
+  const parts = (all ?? '').toLowerCase().split(/\s*[,،;؛]\s*/), names = c => c ? c.split(/\s*[,،]\s*| and | و(?=\S)/) : [];   // "Nabatieh and Saida" are two cities
+  const named = c => parts.some(p => `${p} `.startsWith(`${c.toLowerCase()} `) || ` ${p} `.includes(` in ${c.toLowerCase()} `) || ` ${p} `.includes(` ب${c} `));
+  const missing = [D.city, D.city_ar].some(c => c && names(c).every(named)) ? [] : names(city).filter(c => !named(c));
+  return [all, ...(missing.length === names(city).length ? [city] : missing)].filter(Boolean).join(same ? ', ' : '، ');
 };
 const visits = () => [
   whereIs() ? { key: 'address', icon: 'pin', title: t('address'), text: whereIs(), url: D.map, link: t('map') } : null,
