@@ -84,13 +84,15 @@ export async function onStage(port, { repos, sites, hosts, settings }, test) {
   // "from" is the address of the visitor, for example 127.0.0.5.
   const send = (path, { method = 'GET', headers = {}, body, from } = {}) => new Promise((ok, fail) => {
     const data = body === undefined ? undefined : typeof body === 'object' && !Buffer.isBuffer(body) ? String(body) : body;
-    const q = request({ host: '127.0.0.1', port, path, method, localAddress: from, headers: { ...headers, ...data === undefined ? {} : { 'Content-Length': Buffer.byteLength(data) } } }, r => {
+    // Something big is sent when the server asks for it. Otherwise its answer "too big" can get lost while the rest is still on its way.
+    const size = Buffer.byteLength(data ?? ''), big = size > 1e6;
+    const q = request({ host: '127.0.0.1', port, path, method, localAddress: from, headers: { ...headers, ...data === undefined ? {} : { 'Content-Length': size }, ...big ? { Expect: '100-continue' } : {} } }, r => {
       const parts = [], all = new Headers();
       for (let i = 0; i < r.rawHeaders.length; i += 2) all.append(r.rawHeaders[i], r.rawHeaders[i + 1]);
-      r.on('error', fail).on('data', b => parts.push(b)).on('end', () => ok(new Response([204, 304].includes(r.statusCode) ? null : Buffer.concat(parts), { status: r.statusCode, headers: all })));
+      r.on('error', fail).on('data', b => parts.push(b)).on('end', () => ok(new Response([204, 304].includes(r.statusCode) ? null : Buffer.concat(parts), { status: r.statusCode, headers: all }))).on('close', () => big && q.destroy());
     });
-    q.on('error', fail);
-    q.end(data);
+    q.on('error', fail).on('continue', () => q.end(data));
+    if (big) q.flushHeaders(); else q.end(data);
   });
   const open = (path, headers = {}, init = {}) => send(path, { ...init, headers: { 'User-Agent': phone, ...headers } });
 

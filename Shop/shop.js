@@ -165,7 +165,7 @@ function report(items, code, buyer = {}) {
   if (editing) return;
   fetch(`${base}order`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: buyer.name, phone: buyer.phone, area: buyer.area, note: buyer.note, items }) }).catch(() => {});
 }
-const options = x => together([x.size && `${sizeText([x.size])} ${x.size}`, x.color && colorName(x.color)]);
+const options = x => together([x.size && (/size$/i.test(x.size) ? sizeName(x.size) : `${sizeText([x.size])} ${sizeName(x.size)}`), x.color && colorName(x.color)]);
 function orderText(items, code, buyer = {}) {
   const line = (x, i) => {
     const p = byId.get(x.id);
@@ -292,7 +292,7 @@ const rows = n => ({ 8: look === 'clean' ? [6, 3, 3, 3, 3, 4, 4, 4] : [3, 3, 3, 
 const shelf = list => h`<div class="grid shelf${list.length % 2 ? ' odd' : ''}">${list.map((p, i) => h`<div class="cell${rows(list.length)[i] === 6 && list.length > 4 ? ' big' : ''}" style="--span:${rows(list.length)[i]}">${card(p)}</div>`)}</div>`;
 const grid = list => h`<div class="grid">${list.map((p, i) => h`<div class="cell">${card(p, i < 4)}</div>`)}</div>`;
 const choices = p => h`${p.colors ? h`<fieldset class="colors" ${at('colors')}><legend>${t('color')}</legend>${p.colors.map(c => h`<label class="chip"><input type="radio" name="color-${p.id}" value="${c}" ${p.colors.length === 1 ? h`checked` : ''}>${dot(c)}${colorName(c)}</label>`)}</fieldset>` : ''}
-  ${p.sizes ? h`<fieldset class="sizes" ${at('sizes')}><legend>${sizeText(p.sizes)}</legend>${p.sizes.map(s => h`<label class="chip"><input type="radio" name="size-${p.id}" value="${s}" ${p.sizes.length === 1 ? h`checked` : ''}>${s}</label>`)}</fieldset>` : ''}`;
+  ${p.sizes ? h`<fieldset class="sizes" ${at('sizes')}><legend>${sizeText(p.sizes)}</legend>${p.sizes.map(s => h`<label class="chip"><input type="radio" name="size-${p.id}" value="${s}" ${p.sizes.length === 1 ? h`checked` : ''}>${sizeName(s)}</label>`)}</fieldset>` : ''}`;
 const facts = () => ['delivery', 'payment', 'exchange'].map(k => ({ key: k, icon: { delivery: 'truck', payment: 'cash', exchange: 'swap' }[k], title: t(k), text: k === 'delivery' ? delivery() : own(D, k) })).filter(f => f.text);
 const contactLinks = () => [
   D.whatsapp && ['whatsapp', chat(t('hiEmpty', { name: own(D, 'name') })), 'WhatsApp'], D.instagram && ['instagram', `https://www.instagram.com/${D.instagram}/`, '@' + D.instagram],
@@ -391,11 +391,34 @@ function home() {
 const sizesOf = list => [...new Set(list.flatMap(p => p.sizes ?? []))];
 const colorsOf = list => [...new Map(list.flatMap(p => p.colors ?? []).map(c => [c.toLowerCase(), c])).values()];
 const letters = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', '6XL'];
-// How much is in a bottle, a cup or a box. Arabic has another word for that than for the size of clothes.
-const cups = ['mini', 'small', 'regular', 'medium', 'large'], amount = /\d\s*(ml|cl|l|oz|g|gr|kg|pcs|pieces|مل|ل|غ|كغ|قطع|قطعة)$/i;
-const sizeText = (sizes, key = 'size') => t(lang === 'ar' && sizes.filter(s => amount.test(s) || cups.includes(s.toLowerCase())).length > sizes.length / 2 ? key + '2' : key);
-// Letters, then cups, then numbers, where 1 kg is more than 250 g.
-const rank = s => { const i = letters.indexOf(s.toUpperCase()), n = cups.indexOf(s.toLowerCase()); return i >= 0 ? i - 99 : n >= 0 ? n - 9 : (parseFloat(s) || 1e6) * (/\d\s*(kg|l|كغ|ل)$/i.test(s) ? 1000 : /\d\s*cl$/i.test(s) ? 10 : 1); };
+// Amounts and cups: Arabic has another word for that kind of size than for the size of clothes.
+const cups = { mini: 'ميني', small: 'صغير', regular: 'عادي', medium: 'وسط', large: 'كبير', family: 'عائلي' }, fits = { 'one size': 'مقاس واحد', 'free size': 'مقاس واحد', standard: 'ستاندرد' };
+const units = { ml: 'مل', cl: 'سنتيلتر', l: 'لتر', oz: 'أونصة', g: 'غرام', kg: 'كيلو', cm: 'سم' };
+// Arabic counts in four ways: one, two, 3 to 10, and more.
+const counted = { piece: ['قطعة واحدة', 'قطعتان', 'قطع', 'قطعة'], person: ['شخص واحد', 'شخصان', 'أشخاص', 'شخصاً'], month: ['شهر واحد', 'شهران', 'أشهر', 'شهراً'], year: ['سنة', 'سنتان', 'سنوات', 'سنة'] };
+const spelling = {
+  l: 'liter liters litre litres ل لتر', g: 'gr gram grams غ غرام', kg: 'kilo kilos كغ كلغ كيلو', ml: 'مل', piece: 'pieces pc pcs slice slices قطعة قطع', person: 'persons people شخص أشخاص', month: 'months mo شهر أشهر', year: 'years yr yrs y سنة سنوات',
+};
+const unitOf = new Map([...[...Object.keys(units), ...Object.keys(counted)].map(u => [u, u]), ...Object.entries(spelling).flatMap(([u, all]) => all.split(' ').map(x => [x, u]))]);
+// "1.5 L" → ['1.5', 'l'], "4–14 years" → ['4–14', 'year'], "XL" and "38–44" → []
+const measure = size => { const [, number, word] = /^(\d[\d.,/\s×x–-]*?)\s*(\p{L}+)\.?$/iu.exec(size) ?? [], unit = unitOf.get(word?.toLowerCase()); return unit ? [number, unit] : []; };
+// "1 kg" becomes "1 كيلو" and "6 pieces" becomes "6 قطع". The rest keeps its own order, so that "38–44" doesn't turn around.
+function sizeName(size) {
+  if (lang !== 'ar' || /[\u0600-\u06ff]/.test(size)) return size;
+  const kept = text => `\u200e${text}\u200e`, [number, unit] = measure(size), name = size.toLowerCase();
+  if (!unit) return Object.hasOwn(cups, name) ? cups[name] : Object.hasOwn(fits, name) ? fits[name] : kept(size);
+  if (units[unit]) return `${kept(number)} ${units[unit]}`;
+  const last = +number.match(/\d*$/)[0], [one, two, few, many] = counted[unit];
+  return number === '1' ? one : number === '2' ? two : `${kept(number)} ${last % 100 > 2 && last % 100 < 11 ? few : many}`;
+}
+const isAmount = size => Object.hasOwn(cups, size.toLowerCase()) || !['cm', 'month', 'year', undefined].includes(measure(size)[1]);
+const sizeText = (sizes, key = 'size') => t(lang === 'ar' && sizes.filter(isAmount).length > sizes.length / 2 ? key + '2' : key);
+// Letters, then cups, then numbers, where 1 kg is more than 250 g and 1 year more than 6 months.
+const scale = { kg: 1000, l: 1000, cl: 10, month: 1 / 12 };
+const rank = s => {
+  const i = letters.indexOf(s.toUpperCase()), n = Object.keys(cups).indexOf(s.toLowerCase()), [a, b = 1] = s.split('/').map(parseFloat), much = a / b;
+  return i >= 0 ? i - 99 : n >= 0 ? n - 9 : Number.isFinite(much) ? much * (scale[measure(s)[1]] ?? 1) : 1e6;
+};
 const bySize = (a, b) => rank(a) - rank(b) || a.localeCompare(b);
 function choose(params) {
   const q = params.get('q') ?? '', many = key => (params.get(key) ?? '').split('|').filter(Boolean);
@@ -409,7 +432,7 @@ function choose(params) {
 function filters(c) {
   const sizes = sizesOf(c.pool).sort(bySize), colors = colorsOf(c.pool), prices = c.pool.map(p => p.price).filter(n => n != null), low = Math.min(...prices), high = Math.max(...prices);
   const step = high > 5000 ? 10000 : high > 200 ? 10 : 1, top = Math.ceil(high / step) * step, bottom = Math.floor(low / step) * step;
-  return h`<form class="filters">${sizes.length > 1 ? h`<fieldset><legend>${sizeText(sizes)}</legend><div class="chips">${sizes.map(s => h`<label class="chip"><input type="checkbox" name="size" value="${s}" ${c.size.includes(s) ? h`checked` : ''}>${s}</label>`)}</div></fieldset>` : ''}
+  return h`<form class="filters">${sizes.length > 1 ? h`<fieldset><legend>${sizeText(sizes)}</legend><div class="chips">${sizes.map(s => h`<label class="chip"><input type="checkbox" name="size" value="${s}" ${c.size.includes(s) ? h`checked` : ''}>${sizeName(s)}</label>`)}</div></fieldset>` : ''}
     ${colors.length > 1 ? h`<fieldset><legend>${t('color')}</legend><div class="chips">${colors.map(x => h`<label class="chip"><input type="checkbox" name="color" value="${x}" ${c.color.includes(x.toLowerCase()) ? h`checked` : ''}>${dot(x)}${colorName(x)}</label>`)}</div></fieldset>` : ''}
     ${top > bottom ? h`<fieldset><legend>${t('price')}</legend><label class="range"><output>${t('upTo', { n: sumOf(c.max || top) })}</output><input type="range" name="max" min="${bottom + step}" max="${top}" step="${step}" value="${c.max || top}" aria-label="${t('price')}"></label></fieldset>` : ''}
     ${c.pool.some(p => p.old_price) && c.pool.some(p => !p.old_price) ? h`<label class="check"><input type="checkbox" name="sale" ${c.sale ? h`checked` : ''}>${t('sale')}</label>` : ''}
