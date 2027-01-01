@@ -19,7 +19,8 @@ const repos = {
 };
 const sites = [{ name: 'old-shop' }, { name: 'treasure' }];
 
-await onStage(5370, { repos, sites }, async ({ temp, old, run, start, stop, helper, send, Browser }) => {
+// The daily check and its backup stay out of this test: real.mjs tests them.
+await onStage(5370, { repos, sites, settings: { Health__Every: '3600' } }, async ({ temp, old, run, start, stop, helper, send, Browser }) => {
   await once(run(['--set-admin', 'bilaladmin'], 'Smoke-Test-Pass-1'), 'close');
   await helper();
   let server = await start({ SignIn__Strangers: '40' });
