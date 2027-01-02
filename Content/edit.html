@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Edit website</title>
+<link rel="icon" href="/admin/bb.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/admin/apple-touch-icon.png">
+<link rel="stylesheet" href="/admin/admin.css">
+<link rel="stylesheet" href="/admin/edit.css">
+<script type="module" src="/admin/edit.js"></script>
+</head>
+<body class="editor">
+<header>
+<a id="back" href="/admin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.500 5.500 8 12l6.500 6.500"/></svg><span>Demos</span></a>
+<div class="title"><b id="name"></b><span id="state"></span></div>
+<div class="switch" id="lang" role="group" aria-label="Language of the texts" hidden><button type="button" data-lang="en" aria-pressed="true">English</button><button type="button" data-lang="ar" aria-pressed="false" lang="ar">العربية</button></div>
+<div class="actions"><a class="btn" id="visit" target="_blank" hidden>Open website</a><button type="button" class="btn" id="see" hidden>Preview</button><button type="button" class="btn main" id="save" disabled hidden>Save</button></div>
+</header>
+<nav id="tabs" aria-label="Parts of the editor"></nav>
+<main tabindex="-1"><p class="hint">Loading…</p></main>
+<section id="preview" aria-label="Preview" hidden>
+<div class="preview-bar"><div class="switch" role="group" aria-label="Size of the preview"><button type="button" data-size="phone" aria-pressed="true">Phone</button><button type="button" data-size="computer" aria-pressed="false">Computer</button></div><p class="hint">Click a text or a photo to change it.</p></div>
+<div class="stage"><div class="device"><iframe title="Preview of the website"></iframe></div></div>
+</section>
+<div class="toast" role="status"></div>
+<noscript><p>The editor needs JavaScript.</p></noscript>
+</body>
+</html>
