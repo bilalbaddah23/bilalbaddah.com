@@ -51,7 +51,6 @@ h2{font-size:clamp(2rem,3.8vw,3.1rem)}
 .card{background:var(--pop1);border-radius:calc(var(--round) + 9px);padding:9px 9px 15px;height:100%}
 .cell:nth-child(3n+2) .card{background:var(--pop2)}.cell:nth-child(3n) .card{background:var(--pop3)}
 .shot{background:var(--bg)}
-.shot img{object-position:50% 30%}
 .words{padding:13px 10px 0}
 .words h3{font-weight:450}
 .card .heart,.card .quick{border-radius:50%;width:42px;height:42px}
